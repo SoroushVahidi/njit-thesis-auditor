@@ -94,6 +94,7 @@ def _account(db: sqlite3.Connection, username: str, role: str) -> str:
 
 def reconcile(manifest: dict[str, Any], *, apply: bool = False) -> dict[str, Any]:
     """Read a curated manifest without ever creating/reassigning an account."""
+    _require_migration()
     if manifest.get("version") != 1 or manifest.get("reviewed") is not True:
         raise ValueError("Use a privacy-reviewed version-1 manifest.")
     rows = manifest.get("records")
@@ -191,6 +192,11 @@ def _reconcile_row(
             counts["status_recorded"] += 1
 
 
+def _require_migration() -> None:
+    if not auth.workspace_feature_configured(auth.WorkspaceFeature.HISTORICAL_MIGRATION):
+        raise ValueError("Historical feedback migration is disabled.")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
@@ -205,6 +211,7 @@ def main() -> int:
         if args.command == "provision":
             store.provision(args.backup)
         else:
+            _require_migration()
             if args.apply and args.backup is None:
                 raise ValueError("Applying reconciliation requires a fresh private backup.")
             manifest = json.loads(args.manifest.read_text(encoding="utf-8"))

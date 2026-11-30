@@ -167,7 +167,7 @@ def ready(db: sqlite3.Connection) -> bool:
 
 def feedback_items(
     db: sqlite3.Connection, owner_id: str | None, filters: dict[str, str],
-    *, limit: int = 100, offset: int = 0,
+    *, limit: int = 100, offset: int = 0, include_document_names: bool = False,
 ) -> list[dict[str, Any]]:
     clauses: list[str] = []
     params: list[str | int] = []
@@ -186,8 +186,11 @@ def feedback_items(
             clauses.append(f"substr(submitted_at,1,10){op}?")
             params.append(filters[key])
     if filters.get("q"):
-        clauses.append("""instr(lower(item_key || ' ' || comment || ' ' || finding || ' '
-            || rule_id || ' ' || document_ref || ' ' || document_name),lower(?))>0""")
+        searchable = ("item_key || ' ' || comment || ' ' || finding || ' ' "
+                      "|| rule_id || ' ' || document_ref")
+        if include_document_names:
+            searchable += " || ' ' || document_name"
+        clauses.append(f"instr(lower({searchable}),lower(?))>0")
         params.append(filters["q"])
     if filters.get("unresolved") == "1":
         closed = sorted(CLOSED_STATUSES)
@@ -240,6 +243,9 @@ def summary(items: list[dict[str, Any]]) -> dict[str, Any]:
     return {
         "total": len(items),
         "verified": verified,
+        "verified_deployed": sum(
+            item["status"] == "verified" and bool(item["deployment"]) for item in items
+        ),
         "implemented": counts["implemented"],
         "review": counts["review"] + counts["progress"],
         "reviewer_action": sum(counts[s] for s in ACTION_STATUSES),

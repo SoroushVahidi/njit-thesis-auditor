@@ -2,18 +2,21 @@
 
 from __future__ import annotations
 
+import itertools
 import re
 import secrets
 import sqlite3
 
 import pytest
 from fastapi.testclient import TestClient
+from starlette.requests import Request
 
 from njit_auditor import admin_accounts, web_app
 from njit_auditor import admin_feedback as auth
 from njit_auditor import reviewer_workspace as workspace
 from njit_auditor import reviewer_workspace_migration as migration
 from njit_auditor import reviewer_workspace_store as store
+from njit_auditor.admin_feedback import WorkspaceFeature as Feature
 from njit_auditor.audit_runner import run_pdf_audit_full
 from njit_auditor.synthetic_sample import sample_pdf
 
@@ -33,12 +36,19 @@ def database(tmp_path, monkeypatch):
     for suffix in ("ADMIN_ENABLED", "ADMIN_HTTPS_VERIFIED", "REVIEWER_WORKSPACE_ENABLED",
                    "REVIEWER_HTTP_BETA_ENABLED"):
         monkeypatch.setenv("NJIT_AUDITOR_" + suffix, "1")
+    set_workspace_features(monkeypatch, *Feature)
     ester = admin_accounts.create_account("ester", PASSWORD, role="reviewer")
     other = admin_accounts.create_account("soroush", PASSWORD, role="reviewer")
     admin_accounts.create_account("operator", PASSWORD)
     backup = private / "before.sqlite3"
     store.provision(backup)
     return ester, other, backup
+
+
+def set_workspace_features(monkeypatch, *enabled):
+    for feature in Feature:
+        value = "1" if feature in enabled else "0"
+        monkeypatch.setenv(f"NJIT_AUDITOR_WORKSPACE_{feature.value}", value)
 
 
 def csrf(html):
@@ -311,3 +321,168 @@ def test_comparison_identifies_added_and_removed_findings():
     assert [(row["change"], row["message"], row["count"]) for row in changes] == [
         ("Added", "Revised result", 1), ("Removed", "Original result", 1),
     ]
+
+
+def test_feature_matrix_defaults_dependencies_and_https(database, monkeypatch):
+    https = Request({"type": "http", "app": web_app.app, "scheme": "https",
+                     "server": ("testserver", 443), "headers": [], "path": "/"})
+    http = Request({**https.scope, "scheme": "http", "server": ("testserver", 80)})
+    flags = list(Feature)
+    for feature in flags:
+        monkeypatch.delenv(f"NJIT_AUDITOR_WORKSPACE_{feature.value}")
+    assert not auth.workspace_enabled(https)
+    assert not auth._enabled(https)
+    for bits in itertools.product((False, True), repeat=len(flags)):
+        configured = {flag for flag, bit in zip(flags, bits, strict=True) if bit}
+        set_workspace_features(monkeypatch, *configured)
+        expected = configured - {Feature.HISTORICAL_MIGRATION}
+        if Feature.AUDIT_HISTORY not in expected:
+            expected.discard(Feature.DOCUMENT_STORAGE)
+        assert {f for f in flags if auth.workspace_feature_enabled(https, f)} == expected
+        assert not any(auth.workspace_feature_enabled(http, flag) for flag in flags)
+        assert auth.workspace_enabled(https) == bool(
+            expected & {Feature.FEEDBACK_HISTORY, Feature.AUDIT_HISTORY}
+        )
+        assert auth._enabled(https) == (Feature.ADMIN_MANAGEMENT in expected)
+        assert auth.workspace_feature_configured(Feature.HISTORICAL_MIGRATION) == (
+            Feature.HISTORICAL_MIGRATION in configured
+        )
+    monkeypatch.setenv("NJIT_AUDITOR_ADMIN_ENABLED", "0")
+    assert auth._reviewer_enabled(https)
+    assert not auth._enabled(https)
+    monkeypatch.setenv("NJIT_AUDITOR_ADMIN_HTTPS_VERIFIED", "0")
+    assert not auth._reviewer_enabled(https)
+    assert not auth._enabled(https)
+
+
+def test_feedback_only_denies_existing_content(database, tmp_path, monkeypatch):
+    runtime = tmp_path / "pilot-runtime"
+    monkeypatch.setattr(web_app, "RUNTIME_DIR", runtime)
+    reviewer = login("ester")
+    second = login("soroush")
+    administrator = login("operator", "admin")
+    token = csrf(reviewer.get(WORKSPACE).text)
+    uploads = WORKSPACE + "/audits"
+    pdf = sample_pdf()
+    saved = post(reviewer, uploads, {"csrf_token": token, "retention": "save"},
+                 {"file": ("saved-sensitive-name.pdf", pdf)}).headers["location"]
+    finding = post(reviewer, saved + "/findings/0/feedback", {
+        "csrf_token": token, "classification": "false_positive", "comment": "Saved finding",
+    }).headers["location"]
+    key = general(reviewer, "General with evidence", {"attachment": ("hidden-support.pdf", pdf)},
+                  retain_attachments="yes")
+    item = f"{ME}/{key}"
+    admin_item = f"{ADMIN}/{key}"
+    token_admin = csrf(administrator.get(admin_item).text)
+    post(administrator, admin_item, {"csrf_token": token_admin, "action": "private",
+                                    "message": "Private internal evidence"})
+    post(administrator, admin_item, {
+        "csrf_token": token_admin, "action": "status",
+        "status_seq": sequence(administrator.get(admin_item).text),
+        "status": "clarification", "message": "Developer-visible response",
+        "request": "Please describe which heading was flagged.",
+    })
+    with auth._connection() as db:
+        document_id = db.execute("SELECT id FROM workspace_documents").fetchone()[0]
+        original = db.execute("SELECT id FROM general_feedback").fetchone()[0]
+    doc = f"{WORKSPACE}/documents/{document_id}"
+
+    set_workspace_features(monkeypatch, Feature.FEEDBACK_HISTORY, Feature.RESPONSES,
+                           Feature.ADMIN_MANAGEMENT)
+    page = reviewer.get(WORKSPACE).text
+    assert "Action Required From You" in page and "which heading was flagged" in page
+    assert "Verified and deployed" in page
+    assert 'value="save"' not in page and "saved-sensitive-name" not in page
+    assert reviewer.get(ME, params={"q": "sensitive-name"}).text.count("Saved finding") == 0
+    assert "saved-sensitive-name" not in reviewer.get(finding).text
+    assert "hidden-support.pdf" not in reviewer.get(item).text
+    assert "hidden-support.pdf" not in reviewer.get("/reviewer/general-feedback").text
+    assert "hidden-support.pdf" not in administrator.get(admin_item).text
+    assert "Developer-visible response" in reviewer.get(item).text
+    assert "Private internal evidence" not in reviewer.get(item).text
+    assert second.get(item).status_code == 404
+    assert second.get(ADMIN).status_code == 403
+    assert TestClient(web_app.app, base_url=ORIGIN).get(ME).status_code == 403
+    for path in (doc, doc + "/download", saved, uploads, f"{item}/files/{original}",
+                 f"{admin_item}/files/{original}",
+                 f"/reviewer/general-feedback/{original}/attachment",
+                 "/feedback/fake-receipt/attachments/fake-id"):
+        assert (administrator if path.startswith(ADMIN) else reviewer).get(path).status_code == 404
+        assert reviewer.head(path).status_code in (404, 405)
+    for path in (doc + "/delete", doc + "/rerun", saved + "/findings/0/feedback"):
+        post(reviewer, path, {"csrf_token": token, "confirm": "yes"}, expected=404)
+    post(reviewer, uploads, {"csrf_token": token, "retention": "save"}, {
+        "file": ("blocked.pdf", pdf),
+    }, expected=404)
+    assert post(reviewer, "/audits", files={"file": ("no-public-copy.pdf", pdf)}).headers[
+        "location"
+    ] == WORKSPACE + "#upload"
+    ephemeral = post(reviewer, uploads, {"csrf_token": token, "retention": "discard"}, {
+        "file": ("transient.pdf", pdf),
+    }, expected=200)
+    assert "These results are available on this screen only" in ephemeral.text
+    assert "Submit finding feedback" not in ephemeral.text
+    assert ephemeral.headers["cache-control"] == "no-store"
+    assert not runtime.exists()
+    reply = item + "/reply"
+    form = {"csrf_token": token, "status_seq": sequence(reviewer.get(item).text),
+            "message": "The first level heading."}
+    post(reviewer, reply, form, {"attachment": ("blocked.pdf", pdf)}, expected=404)
+    post(reviewer, reply, form, expected=403, origin="https://other.example")
+    post(second, reply, {**form, "csrf_token": csrf(second.get(WORKSPACE).text)}, expected=404)
+    post(reviewer, reply, form)
+    assert "The first level heading." in administrator.get(admin_item).text
+    assert "Under review" in reviewer.get(item).text
+    post(reviewer, "/reviewer/general-feedback", {"csrf_token": token, "comment": "Text only"})
+    post(reviewer, "/reviewer/general-feedback", {"csrf_token": token},
+         {"attachment": ("blocked.pdf", pdf)}, expected=404)
+    with auth._connection() as db:
+        for table in ("workspace_documents", "workspace_audits", "workspace_audit_reports"):
+            assert db.execute(f"SELECT count(*) FROM {table}").fetchone()[0] == 1
+        assert db.execute("SELECT count(*) FROM workspace_reply_attachments").fetchone()[0] == 0
+        assert db.execute("SELECT count(*) FROM general_feedback WHERE attachment_data IS NOT NULL"
+                          ).fetchone()[0] == 1
+
+    # Metadata history can reopen independently, with previous filenames and detailed reports gated.
+    set_workspace_features(monkeypatch, Feature.AUDIT_HISTORY)
+    detail = reviewer.get(saved)
+    assert detail.status_code == 200
+    assert "saved-sensitive-name" not in detail.text and "metadata history" in detail.text
+    assert reviewer.get(saved, params={"compare": saved.rsplit("/", 1)[1]}).status_code == 404
+    assert reviewer.get(uploads).status_code == 200
+    assert reviewer.get(ME).status_code == 404
+    assert reviewer.get("/reviewer/finding-feedback").status_code == 404
+    assert administrator.get(ADMIN).status_code == 404
+    assert administrator.get("/admin/feedback").status_code == 403
+
+
+def test_responses_independent_of_admin_and_history(database, monkeypatch):
+    reviewer = login("ester")
+    administrator = login("operator", "admin")
+    key = general(reviewer, "Feedback for staged response")
+    detail = f"{ME}/{key}"
+    manage = f"{ADMIN}/{key}"
+    set_workspace_features(monkeypatch, Feature.ADMIN_MANAGEMENT, Feature.RESPONSES)
+    assert reviewer.get(detail).status_code == 404
+    assert reviewer.get("/reviewer/login").status_code == 503
+    token = csrf(administrator.get(manage).text)
+    post(administrator, manage, {"csrf_token": token, "action": "response",
+                                "message": "Reviewed explanation"})
+    set_workspace_features(monkeypatch, Feature.FEEDBACK_HISTORY, Feature.ADMIN_MANAGEMENT)
+    assert reviewer.get(detail).status_code == 200
+    assert "Reviewed explanation" not in reviewer.get(detail).text
+    assert "Reviewed explanation" in administrator.get(manage).text
+    post(reviewer, detail + "/reply", expected=404)
+    post(administrator, manage, {"csrf_token": token, "action": "response",
+                                "message": "Rejected response"}, expected=404)
+    post(administrator, manage, {"csrf_token": token, "action": "status", "status_seq": "0",
+                                "status": "clarification", "request": "Rejected request"},
+         expected=404)
+    post(administrator, manage, {"csrf_token": token, "action": "status", "status_seq": "0",
+                                "status": "implemented", "implementation": "isolated revision"})
+    assert "isolated revision" in reviewer.get(detail).text
+    set_workspace_features(monkeypatch, Feature.FEEDBACK_HISTORY, Feature.RESPONSES)
+    assert "Reviewed explanation" in reviewer.get(detail).text
+    assert administrator.get(manage).status_code == 404
+    with pytest.raises(ValueError, match="migration is disabled"):
+        migration.reconcile({}, apply=True)

@@ -515,7 +515,7 @@
     {% if not offline_mode %}
       <span class="site-nav__sep" aria-hidden="true">|</span>
       {% if admin_mode %}
-        {% if reviewer_workspace %}
+        {% if admin_workspace %}
         <a href="/admin/feedback-progress" class="site-nav__link">Manage feedback</a>
         {% else %}<a href="/admin/feedback" class="site-nav__link">Feedback dashboard</a>{% endif %}
         <a href="/reviewer/general-feedback" class="site-nav__link">General feedback</a>
@@ -524,13 +524,16 @@
         <span class="site-nav__link">Reviewer Access</span>
         {% if reviewer_workspace %}
         <a href="/reviewer/workspace" class="site-nav__link">My Workspace</a>
+        {% if workspace_history %}
         <a href="/reviewer/workspace/feedback" class="site-nav__link">My Feedback</a>
+        <a href="/reviewer/general-feedback" class="site-nav__link">General feedback</a>
+        {% endif %}
         {% else %}
         <a href="/reviewer/finding-feedback" class="site-nav__link">My finding feedback</a>
-        {% endif %}
         <a href="/reviewer/general-feedback" class="site-nav__link">General feedback</a>
+        {% endif %}
         <form action="/reviewer/logout" method="post" style="display:inline;margin:0"><input type="hidden" name="csrf_token" value="{{ reviewer_csrf_token }}"><button type="submit" class="btn btn-secondary">Log out</button></form>
-      {% elif reviewer_beta_enabled %}<a href="/reviewer/login" class="site-nav__link">Reviewer Access</a>{% if reviewer_workspace %}
+      {% elif reviewer_beta_enabled %}<a href="/reviewer/login" class="site-nav__link">Reviewer Access</a>{% if admin_login_available %}
         <a href="/admin/login" class="site-nav__link">Admin Login</a>{% endif %}
       {% else %}<a href="/admin/login" class="site-nav__link">Admin Login</a>{% endif %}
     {% endif %}

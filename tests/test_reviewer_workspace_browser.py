@@ -8,6 +8,7 @@ import pytest
 from test_about_browser import guard_external
 from test_admin_feedback_browser import BOOTSTRAP, admin_site
 
+from njit_auditor.admin_feedback import WorkspaceFeature
 from njit_auditor.synthetic_sample import sample_pdf
 
 WORKSPACE = "/reviewer/workspace"
@@ -27,7 +28,8 @@ def test_workspace_https_browser(tmp_path: Path) -> None:
     api = pytest.importorskip("playwright.sync_api")
     pdf = {"name": "synthetic.pdf", "mimeType": "application/pdf", "buffer": sample_pdf()}
     environment = {"NJIT_AUDITOR_REVIEWER_WORKSPACE_ENABLED": "1",
-                   "NJIT_TEST_REVIEWER_PASSWORD": REVIEWER_PASSWORD}
+                   "NJIT_TEST_REVIEWER_PASSWORD": REVIEWER_PASSWORD,
+                   **{f"NJIT_AUDITOR_WORKSPACE_{flag.value}": "1" for flag in WorkspaceFeature}}
     with admin_site(tmp_path, bootstrap=WORKSPACE_BOOTSTRAP, extra_env=environment) as site:
         origin, password = site
         with api.sync_playwright() as runner:
@@ -114,3 +116,82 @@ def test_workspace_https_browser(tmp_path: Path) -> None:
                 assert not unexpected and not unexpected_admin
             finally:
                 browser.close()
+
+
+def test_feedback_only_https_browser(tmp_path: Path) -> None:
+    api = pytest.importorskip("playwright.sync_api")
+    enabled = {WorkspaceFeature.FEEDBACK_HISTORY, WorkspaceFeature.RESPONSES,
+               WorkspaceFeature.ADMIN_MANAGEMENT}
+    environment = {
+        "NJIT_AUDITOR_REVIEWER_WORKSPACE_ENABLED": "1",
+        "NJIT_TEST_REVIEWER_PASSWORD": REVIEWER_PASSWORD,
+        **{f"NJIT_AUDITOR_WORKSPACE_{flag.value}": str(int(flag in enabled))
+           for flag in WorkspaceFeature},
+    }
+    with (
+        admin_site(tmp_path, bootstrap=WORKSPACE_BOOTSTRAP, extra_env=environment) as site,
+        api.sync_playwright() as runner,
+    ):
+        origin, password = site
+        browser = runner.chromium.launch()
+        try:
+            reviewer = browser.new_context(ignore_https_errors=True)
+            administrator = browser.new_context(ignore_https_errors=True)
+            unexpected = guard_external(reviewer)
+            unexpected_admin = guard_external(administrator)
+            page = reviewer.new_page()
+            page.goto(origin + "/reviewer/login")
+            page.get_by_label("Username").fill("ester")
+            page.get_by_label("Password").fill(REVIEWER_PASSWORD)
+            page.get_by_role("button", name="Log in").click()
+            page.wait_for_url(origin + WORKSPACE)
+            assert not page.get_by_label("Save this document", exact=False).count()
+            assert reviewer.request.get(origin + WORKSPACE + "/audits").status == 404
+
+            page.goto(origin + "/reviewer/general-feedback")
+            page.get_by_label("Your feedback").fill("Synthetic pilot feedback")
+            assert not page.locator('input[type="file"]').count()
+            page.get_by_role("button", name="Send general feedback").click()
+            page.goto(origin + WORKSPACE + "/feedback")
+            page.get_by_role("link", name="general-", exact=False).click()
+            feedback = page.url
+            key = feedback.rsplit("/", 1)[1]
+            assert page.get_by_text("Synthetic pilot feedback").is_visible()
+
+            operator = administrator.new_page()
+            operator.goto(origin + "/admin/login")
+            operator.get_by_label("Administrator username").fill("browserreviewer")
+            operator.get_by_label("Administrator password").fill(password)
+            operator.get_by_role("button", name="Log in").click()
+            operator.goto(origin + "/admin/feedback-progress/" + key)
+            operator.get_by_label("New status").select_option("clarification")
+            operator.get_by_label("Reviewer-visible explanation").fill(
+                "We need the heading level to reproduce this finding."
+            )
+            operator.get_by_label("Information the reviewer should provide").fill(
+                "Tell us whether the heading belongs to the contents or the list of figures."
+            )
+            operator.get_by_role("button", name="Record status update").click()
+
+            page.goto(origin + WORKSPACE)
+            page.get_by_role("link", name="Reply to this request").click()
+            assert not page.get_by_label("Supporting files").count()
+            page.get_by_label("Your reply").fill("It is the list of figures heading.")
+            page.get_by_role("button", name="Submit reply").click()
+            assert page.get_by_text("It is the list of figures heading.").is_visible()
+            operator.reload()
+            assert operator.get_by_text("It is the list of figures heading.").is_visible()
+            operator.get_by_label("New status").select_option("verified")
+            operator.get_by_label("Reviewer-visible explanation").fill(
+                "The example now passes the heading check."
+            )
+            operator.get_by_label("Implementation version").fill("synthetic-revision")
+            operator.get_by_label("Verification result and scope").fill("Exact synthetic case.")
+            operator.get_by_label("Deployment version").fill("synthetic-staging")
+            operator.get_by_role("button", name="Record status update").click()
+            page.goto(feedback)
+            assert page.get_by_text("The example now passes the heading check.").is_visible()
+            assert page.get_by_text("synthetic-staging", exact=False).first.is_visible()
+            assert not unexpected and not unexpected_admin
+        finally:
+            browser.close()
