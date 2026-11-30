@@ -76,7 +76,7 @@
   </div>
   <section id="upload" class="card">
     <h2>Audit a PDF</h2>
-    <p>Use PDFs you are authorized to process here. Your account keeps the audit date, software version, an assigned document reference, and finding rule IDs, types, severity, and page numbers. Submitted feedback and any supporting files you authorize are kept independently.</p>
+    <p>Use PDFs you are authorized to process here. Your account keeps the audit date, software version, assigned audit and document references, the number of checks that could not run, and finding rule IDs, types, severity, and page numbers. Submitted feedback and any supporting files you authorize are kept independently.</p>
     <form action="/reviewer/workspace/audits" method="post" enctype="multipart/form-data">
       <input type="hidden" name="csrf_token" value="{{ reviewer.csrf_token }}">
       <label for="workspace-file">Select PDF</label>

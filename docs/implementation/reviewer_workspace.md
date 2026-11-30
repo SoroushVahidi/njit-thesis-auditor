@@ -9,7 +9,7 @@ institutional credentials in this application. Administrators sign in at
 
 | Record | Access and retention |
 | --- | --- |
-| Do not retain this document after processing | Default. The engine reads PDF bytes in memory. The detailed findings appear in the first response. The workspace stores the audit date, revision, opaque reference, rule and issue identifiers, severity, and PDF page numbers. |
+| Do not retain this document after processing | Default. The engine reads PDF bytes in memory. The detailed findings appear in the first response. The workspace stores the audit date, revision, opaque audit and document references, the count of checks that could not run, rule and issue identifiers, severity, and PDF page numbers. |
 | Save this document to my account | The owner can view and download the PDF, see detailed findings, rerun the current auditor, compare runs, and open associated feedback. |
 | Delete a saved document | Removes the PDF, filename, and detailed results from the active database. Metadata and submitted feedback remain. Apply the approved retention schedule to backup copies and volume snapshots. |
 | Feedback and replies | The submitting reviewer and authorized administrators can read the original feedback and download authorized support files. Administrators can add private notes. The website gives administrators no route for downloading private documents or detailed workspace audit results. |
