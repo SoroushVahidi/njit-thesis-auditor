@@ -418,6 +418,7 @@ def load_pdf_layout(pdf_path: str | bytes) -> PdfDocument:
                         bold, italic = _style_flags_from_font_name(
                             str(font_name) if font_name else None
                         )
+                        flags = span.get("flags")
                         span_model = PdfTextSpan(
                             text=text,
                             bbox=BBox(
@@ -430,6 +431,10 @@ def load_pdf_layout(pdf_path: str | bytes) -> PdfDocument:
                             size=float(span["size"]) if span.get("size") is not None else None,
                             bold=bold,
                             italic=italic,
+                            extracted_bold=(
+                                type(flags) is int and flags >= 0
+                                and bool(flags & fitz.TEXT_FONT_BOLD)
+                            ),
                             char_x_bounds=char_x_bounds,
                             baseline_y=(
                                 float(span["origin"][1]) if span.get("origin") else None

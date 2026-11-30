@@ -83,9 +83,13 @@ BORDERLINE_CENTER_TOLERANCE_PT = 26.0
 
 
 def _is_bold_line(line: PdfTextLine) -> bool:
-    if any(span.bold for span in line.spans):
-        return True
-    return any(BOLD_FONT_HINT_RE.search(span.font or "") for span in line.spans)
+    # The PDF reader can recognize bold faces whose names are opaque. An
+    # unset flag is inconclusive, so retain the known font-name fallback.
+    letters = [span for span in line.spans if any(char.isalpha() for char in span.text)]
+    return bool(letters) and all(
+        span.extracted_bold or span.bold or BOLD_FONT_HINT_RE.search(span.font or "")
+        for span in letters
+    )
 
 
 def _visible_text_bbox(line: PdfTextLine) -> BBox:

@@ -52,6 +52,9 @@ class PdfTextSpan(BaseModel):
     size: float | None = None
     bold: bool = False
     italic: bool = False
+    # Positive bold evidence from the PDF reader. Keep the legacy name-based
+    # style fields separate for rules calibrated against those values.
+    extracted_bold: bool = False
     # Optional per-character horizontal extents, one ``(x0, x1)`` pair per
     # character of ``text``. Populated selectively for leader-bearing pages
     # and possible prefixless subsection lines. Treat ``None`` as unmeasured.

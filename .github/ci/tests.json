@@ -107,6 +107,7 @@
     "tests/test_p012_document_summary_rollup.py",
     "tests/test_p013_p019_rotate180_reading_frame.py",
     "tests/test_p013_p019_rotated_page_numbers.py",
+    "tests/test_p014_font_weight.py",
     "tests/test_p014_p018_suggested_fix_leak_fix.py",
     "tests/test_p015_body_indent_ester_split.py",
     "tests/test_p015_esther_r015_batch_2026_08.py",
