@@ -21,6 +21,7 @@ from starlette.formparsers import MultiPartException
 from njit_auditor import __version__
 from njit_auditor import admin_feedback as auth
 from njit_auditor import reviewer_workspace_store as store
+from njit_auditor.admin_feedback import WorkspaceFeature as Feature
 from njit_auditor.audit_runner import AuditError, run_pdf_audit_full
 from njit_auditor.models import Severity
 from njit_auditor.upload_handling import upload_display_name
@@ -39,8 +40,15 @@ def _fail(status: int, detail: str) -> HTTPException:
     return HTTPException(status, detail, headers=_PRIVATE_HEADERS)
 
 
-def _identity(request: Request, *, reviewer: bool) -> dict[str, Any]:
-    if not auth.workspace_enabled(request):
+def _feature(request: Request, feature: Feature) -> bool:
+    return auth.workspace_feature_enabled(request, feature)
+
+
+def _identity(request: Request, *features: Feature, reviewer: bool) -> dict[str, Any]:
+    available = auth.workspace_enabled(request) if reviewer else _feature(
+        request, Feature.ADMIN_MANAGEMENT,
+    )
+    if not available or not all(_feature(request, feature) for feature in features):
         raise _fail(404, "Workspace unavailable.")
     identity = auth.reviewer_session(request) if reviewer else auth.session(request)
     if identity is None:
@@ -106,7 +114,7 @@ def _rule_names() -> dict[str, str]:
 
 @router.get(WORKSPACE + "/audits")
 def audit_history(request: Request) -> Response:
-    reviewer = _identity(request, reviewer=True)
+    reviewer = _identity(request, Feature.AUDIT_HISTORY, reviewer=True)
     with auth._connection() as db:
         _check_db(db, request, reviewer, reviewer=True)
         audits = db.execute(
@@ -120,17 +128,20 @@ def audit_history(request: Request) -> Response:
 def dashboard(request: Request) -> Response:
     reviewer = _identity(request, reviewer=True)
     owner = reviewer["admin_id"]
+    history = _feature(request, Feature.FEEDBACK_HISTORY)
+    audit_access = _feature(request, Feature.AUDIT_HISTORY)
+    storage = _feature(request, Feature.DOCUMENT_STORAGE)
     with auth._connection() as db:
         _check_db(db, request, reviewer, reviewer=True)
-        items = store.feedback_items(db, owner, {}, limit=0)
+        items = store.feedback_items(db, owner, {}, limit=0) if history else []
         documents = db.execute(
             """SELECT id,name,created_at FROM workspace_documents WHERE owner_id=?
             ORDER BY created_at DESC""", (owner,),
-        ).fetchall()
+        ).fetchall() if storage else []
         audits = db.execute(
             """SELECT id,document_id,document_ref,created_at,version FROM workspace_audits
             WHERE owner_id=? ORDER BY created_at DESC LIMIT 20""", (owner,),
-        ).fetchall()
+        ).fetchall() if audit_access else []
     ordered = sorted(items, key=lambda item: item["status_at"] or "", reverse=True)
     changed_rules: dict[str, dict[str, Any]] = {}
     for item in ordered:
@@ -185,11 +196,12 @@ async def _perform_audit(
         _audit_pdf, content, web_app.MAX_UPLOAD_BYTES,
     )
     audit_id = secrets.token_urlsafe(16)
+    keep_history = _feature(request, Feature.AUDIT_HISTORY)
     document_id = secrets.token_urlsafe(16) if save else document_id
     timestamp = auth._now()
     version = f"{__version__} / {web_app._GIT_COMMIT}"
     with auth._connection() as db:
-        _check_db(db, request, reviewer, reviewer=True, write=True)
+        _check_db(db, request, reviewer, reviewer=True, write=keep_history)
         if save:
             db.execute("INSERT INTO workspace_documents VALUES (?,?,?,?,?)",
                        (document_id, owner, name, content, timestamp))
@@ -197,10 +209,11 @@ async def _perform_audit(
             "SELECT 1 FROM workspace_documents WHERE id=? AND owner_id=?", (document_id, owner),
         ).fetchone() is None:
             raise _fail(404, "Saved document unavailable.")
-        db.execute("INSERT INTO workspace_audits VALUES (?,?,?,?,?,?,?,?)", (
-            audit_id, owner, document_id, document_id or audit_id,
-            timestamp, version, failed, json.dumps(findings),
-        ))
+        if keep_history:
+            db.execute("INSERT INTO workspace_audits VALUES (?,?,?,?,?,?,?,?)", (
+                audit_id, owner, document_id, document_id or audit_id,
+                timestamp, version, failed, json.dumps(findings),
+            ))
         if document_id is not None:
             db.execute("INSERT INTO workspace_audit_reports VALUES (?,?)",
                        (audit_id, json.dumps(detailed)))
@@ -208,6 +221,7 @@ async def _perform_audit(
         return _redirect(f"{WORKSPACE}/audits/{audit_id}")
     return _render(request, {
         "view": "audit", "reviewer": reviewer, "rules": _rule_names(),
+        "recorded_audit": keep_history, "initial_audit": True,
         "audit": {"id": audit_id, "created_at": timestamp, "document_ref": audit_id,
                   "version": version, "failed_checks": failed},
         "findings": _combine(findings, detailed), "classes": auth.CLASSIFICATIONS,
@@ -240,6 +254,8 @@ async def upload(request: Request) -> Response:
         file = form.get("file")
         if retention not in {"discard", "save"} or not isinstance(file, UploadFile):
             raise _fail(400, "Choose a PDF and a retention option.")
+        if retention == "save" and not _feature(request, Feature.DOCUMENT_STORAGE):
+            raise _fail(404, "Saving documents is unavailable.")
         if not file.filename or Path(file.filename).suffix.lower() != ".pdf":
             raise _fail(400, "Select a PDF file.")
         content = await file.read(web_app.MAX_UPLOAD_BYTES + 1)
@@ -251,7 +267,7 @@ async def upload(request: Request) -> Response:
 
 @router.get(WORKSPACE + "/documents/{document_id}")
 def document(request: Request, document_id: str) -> Response:
-    reviewer = _identity(request, reviewer=True)
+    reviewer = _identity(request, Feature.DOCUMENT_STORAGE, reviewer=True)
     owner = reviewer["admin_id"]
     with auth._connection() as db:
         _check_db(db, request, reviewer, reviewer=True)
@@ -272,7 +288,7 @@ def document(request: Request, document_id: str) -> Response:
 
 @router.get(WORKSPACE + "/documents/{document_id}/download")
 def download_document(request: Request, document_id: str) -> Response:
-    reviewer = _identity(request, reviewer=True)
+    reviewer = _identity(request, Feature.DOCUMENT_STORAGE, reviewer=True)
     with auth._connection() as db:
         _check_db(db, request, reviewer, reviewer=True)
         row = db.execute("SELECT name,content FROM workspace_documents WHERE id=? AND owner_id=?",
@@ -286,7 +302,7 @@ def download_document(request: Request, document_id: str) -> Response:
 
 @router.post(WORKSPACE + "/documents/{document_id}/rerun")
 async def rerun(request: Request, document_id: str) -> Response:
-    reviewer = _identity(request, reviewer=True)
+    reviewer = _identity(request, Feature.DOCUMENT_STORAGE, reviewer=True)
     await _plain(request, reviewer, reviewer=True)
     with auth._connection() as db:
         _check_db(db, request, reviewer, reviewer=True)
@@ -299,7 +315,7 @@ async def rerun(request: Request, document_id: str) -> Response:
 
 @router.post(WORKSPACE + "/documents/{document_id}/delete")
 async def delete_document(request: Request, document_id: str) -> Response:
-    reviewer = _identity(request, reviewer=True)
+    reviewer = _identity(request, Feature.DOCUMENT_STORAGE, reviewer=True)
     options = await _plain(request, reviewer, reviewer=True)
     if options.get("confirm") != "yes":
         raise _fail(400, "Confirm removal of the document and detailed results.")
@@ -315,11 +331,13 @@ async def delete_document(request: Request, document_id: str) -> Response:
     return _redirect(WORKSPACE)
 
 
-def _audit_row(db: sqlite3.Connection, audit_id: str, owner: str) -> sqlite3.Row:
+def _audit_row(
+    db: sqlite3.Connection, audit_id: str, owner: str, *, saved: bool = False,
+) -> sqlite3.Row:
     row = db.execute("""SELECT a.*,r.report,d.name FROM workspace_audits a
-        LEFT JOIN workspace_audit_reports r ON r.audit_id=a.id
-        LEFT JOIN workspace_documents d ON d.id=a.document_id AND d.owner_id=a.owner_id
-        WHERE a.id=? AND a.owner_id=?""", (audit_id, owner)).fetchone()
+        LEFT JOIN workspace_audit_reports r ON ? AND r.audit_id=a.id
+        LEFT JOIN workspace_documents d ON ? AND d.id=a.document_id AND d.owner_id=a.owner_id
+        WHERE a.id=? AND a.owner_id=?""", (saved, saved, audit_id, owner)).fetchone()
     if row is None:
         raise _fail(404, "Audit unavailable.")
     return row
@@ -346,22 +364,26 @@ def _diff(left: list[dict[str, Any]], right: list[dict[str, Any]]) -> list[dict[
 
 @router.get(WORKSPACE + "/audits/{audit_id}")
 def audit_result(request: Request, audit_id: str, compare: str = "") -> Response:
-    reviewer = _identity(request, reviewer=True)
+    reviewer = _identity(request, Feature.AUDIT_HISTORY, reviewer=True)
+    storage = _feature(request, Feature.DOCUMENT_STORAGE)
+    if compare and not storage:
+        raise _fail(404, "Comparison unavailable.")
     owner = reviewer["admin_id"]
     changes: list[dict[str, Any]] | None = None
     previous = None
     with auth._connection() as db:
         _check_db(db, request, reviewer, reviewer=True)
-        row = _audit_row(db, audit_id, owner)
+        row = _audit_row(db, audit_id, owner, saved=storage)
         findings = _combine(json.loads(row["findings"]), json.loads(row["report"] or "[]"))
         if compare:
-            previous = _audit_row(db, compare, owner)
+            previous = _audit_row(db, compare, owner, saved=storage)
             if not row["document_id"] or previous["document_id"] != row["document_id"]:
                 raise _fail(404, "Comparison unavailable.")
             baseline = _combine(json.loads(previous["findings"]), json.loads(previous["report"]))
             changes = _diff(baseline, findings)
     return _render(request, {
         "view": "audit", "audit": row, "reviewer": reviewer, "findings": findings,
+        "recorded_audit": True,
         "changes": changes, "previous": previous, "rules": _rule_names(),
         "classes": auth.CLASSIFICATIONS,
     })
@@ -369,7 +391,7 @@ def audit_result(request: Request, audit_id: str, compare: str = "") -> Response
 
 @router.post(WORKSPACE + "/audits/{audit_id}/findings/{index}/feedback")
 async def submit_finding(request: Request, audit_id: str, index: int) -> Response:
-    reviewer = _identity(request, reviewer=True)
+    reviewer = _identity(request, Feature.FEEDBACK_HISTORY, Feature.AUDIT_HISTORY, reviewer=True)
     form = await _plain(request, reviewer, reviewer=True)
     classification = _form_text(form, "classification", 25)
     comment = _form_text(form, "comment")
@@ -413,15 +435,19 @@ def _feedback_filters(request: Request, *, reviewer: bool) -> dict[str, str]:
 @router.get(PROGRESS)
 def feedback_list(request: Request, page: int = 1) -> Response:
     is_reviewer = request.url.path == FEEDBACK
-    identity = _identity(request, reviewer=is_reviewer)
+    identity = _identity(
+        request, *((Feature.FEEDBACK_HISTORY,) if is_reviewer else ()), reviewer=is_reviewer,
+    )
     owner = identity["admin_id"] if is_reviewer else None
     filters = _feedback_filters(request, reviewer=is_reviewer)
     if not 1 <= page <= 100_000:
         raise _fail(400, "Invalid feedback page.")
     with auth._connection() as db:
         _check_db(db, request, identity, reviewer=is_reviewer)
-        items = store.feedback_items(db, owner, filters, limit=PAGE_SIZE + 1,
-                                     offset=(page - 1) * PAGE_SIZE)
+        items = store.feedback_items(
+            db, owner, filters, limit=PAGE_SIZE + 1, offset=(page - 1) * PAGE_SIZE,
+            include_document_names=is_reviewer and _feature(request, Feature.DOCUMENT_STORAGE),
+        )
         accounts = [] if is_reviewer else db.execute(
             """SELECT username,display_name,active FROM admins
             WHERE role='reviewer' ORDER BY username"""
@@ -476,7 +502,11 @@ def _item(db: sqlite3.Connection, key: str, owner: str | None) -> dict[str, Any]
 @router.get(PROGRESS + "/{key}")
 def feedback_detail(request: Request, key: str) -> Response:
     is_reviewer = request.url.path.startswith(FEEDBACK + "/")
-    identity = _identity(request, reviewer=is_reviewer)
+    identity = _identity(
+        request, *((Feature.FEEDBACK_HISTORY,) if is_reviewer else ()), reviewer=is_reviewer,
+    )
+    show_events = not is_reviewer or _feature(request, Feature.RESPONSES)
+    show_files = _feature(request, Feature.ATTACHMENT_STORAGE)
     owner = identity["admin_id"] if is_reviewer else None
     with auth._connection() as db:
         _check_db(db, request, identity, reviewer=is_reviewer)
@@ -486,20 +516,21 @@ def feedback_detail(request: Request, key: str) -> Response:
             """SELECT e.*,u.username FROM workspace_feedback_events e
             JOIN admins u ON u.id=e.actor_id WHERE e.item_key=?""" + visibility + " ORDER BY e.seq",
             (key,),
-        )]
+        )] if show_events else []
         attachments = [dict(row) for row in db.execute(
             """SELECT a.id,a.name,a.event_seq FROM workspace_reply_attachments a
             JOIN workspace_feedback_events e ON e.seq=a.event_seq WHERE e.item_key=?"""
             + visibility + " ORDER BY a.event_seq,a.id", (key,),
-        )]
+        )] if show_events and show_files else []
         original_files = []
-        if item["kind"] == "general" and key.startswith("general-"):
+        if show_files and item["kind"] == "general" and key.startswith("general-"):
             original_files = db.execute("""SELECT id, attachment_name AS name FROM general_feedback
                 WHERE id=? AND attachment_data IS NOT NULL""", (item["id"],)).fetchall()
         if key.startswith("finding-"):
-            original_files = db.execute("""SELECT id,name FROM finding_feedback_attachments
-                WHERE feedback_id=? ORDER BY position""", (item["id"],)).fetchall()
-            if is_reviewer:
+            if show_files:
+                original_files = db.execute("""SELECT id,name FROM finding_feedback_attachments
+                    WHERE feedback_id=? ORDER BY position""", (item["id"],)).fetchall()
+            if is_reviewer and _feature(request, Feature.DOCUMENT_STORAGE):
                 report = db.execute("""SELECT f.finding_ref,r.report FROM workspace_finding_links l
                     JOIN feedback f ON f.id=l.feedback_id
                     JOIN workspace_audit_reports r ON r.audit_id=l.audit_id
@@ -540,6 +571,9 @@ async def update_progress(request: Request, key: str) -> Response:
     action = form.get("action")
     actor = admin["admin_id"]
     message = _form_text(form, "message")
+    responses = _feature(request, Feature.RESPONSES)
+    if action == "response" and not responses:
+        raise _fail(404, "Reviewer responses are unavailable.")
     with auth._connection() as db:
         _check_db(db, request, admin, reviewer=False, write=True)
         item = _item(db, key, None)
@@ -554,7 +588,9 @@ async def update_progress(request: Request, key: str) -> Response:
                        for field in ("implementation", "deployment")}
             verification = _form_text(form, "verification", 1500)
             duplicate = _form_text(form, "duplicate_of", 80) or None
-            if status not in store.STATUSES or not message:
+            if not responses and (message or required or status in store.ACTION_STATUSES):
+                raise _fail(404, "Reviewer responses are unavailable.")
+            if status not in store.STATUSES or (responses and not message):
                 raise _fail(400, "Select a status and explain the change for the reviewer.")
             if (status in store.ACTION_STATUSES) != bool(required):
                 raise _fail(400, "Describe exactly what the reviewer needs to provide.")
@@ -580,8 +616,11 @@ async def update_progress(request: Request, key: str) -> Response:
 
 @router.post(FEEDBACK + "/{key}/reply")
 async def reply(request: Request, key: str) -> Response:
-    reviewer = _identity(request, reviewer=True)
+    reviewer = _identity(request, Feature.FEEDBACK_HISTORY, Feature.RESPONSES, reviewer=True)
     owner = reviewer["admin_id"]
+    allow_files = _feature(request, Feature.ATTACHMENT_STORAGE)
+    if auth._multipart(request) and not allow_files:
+        raise _fail(404, "Attachments unavailable.")
     if not auth._origin_ok(request, reviewer=True):
         raise _fail(403, "Open the reply form again and retry.")
     with auth._connection() as db:
@@ -590,14 +629,17 @@ async def reply(request: Request, key: str) -> Response:
     try:
         form = await auth._finding_form(request, max_fields=4, memory_only=True)
         try:
-            single = {"csrf_token", "status_seq", "message", "retain_attachments"}
-            if set(form) - (single | {"attachment"}) or any(
+            single = {"csrf_token", "status_seq", "message"}
+            if allow_files:
+                single.add("retain_attachments")
+            accepted = single | {"attachment"} if allow_files else single
+            if set(form) - accepted or any(
                 len(form.getlist(field)) > 1 for field in single
             ):
                 raise _fail(400, "Check the reply fields.")
             _verify(request, form, reviewer, reviewer=True)
             message = _form_text(form, "message")
-            files = await auth._finding_files(form)
+            files = await auth._finding_files(form) if allow_files else []
             if files and form.get("retain_attachments") != "yes":
                 raise _fail(400, "Authorize retention of the selected supporting materials.")
             if not message and not files:
@@ -625,7 +667,9 @@ async def reply(request: Request, key: str) -> Response:
 @router.get(PROGRESS + "/{key}/files/{file_id}")
 def download_feedback_file(request: Request, key: str, file_id: str) -> Response:
     is_reviewer = request.url.path.startswith(FEEDBACK + "/")
-    identity = _identity(request, reviewer=is_reviewer)
+    features = ((Feature.FEEDBACK_HISTORY, Feature.ATTACHMENT_STORAGE) if is_reviewer
+                else (Feature.ATTACHMENT_STORAGE,))
+    identity = _identity(request, *features, reviewer=is_reviewer)
     owner = identity["admin_id"] if is_reviewer else None
     with auth._connection() as db:
         _check_db(db, request, identity, reviewer=is_reviewer)
@@ -633,7 +677,9 @@ def download_feedback_file(request: Request, key: str, file_id: str) -> Response
         visibility = " AND e.visibility='reviewer'" if is_reviewer else ""
         row = db.execute("""SELECT a.name,a.content FROM workspace_reply_attachments a
             JOIN workspace_feedback_events e ON e.seq=a.event_seq
-            WHERE e.item_key=? AND a.id=?""" + visibility, (key, file_id)).fetchone()
+            WHERE e.item_key=? AND a.id=?""" + visibility, (key, file_id)).fetchone() if (
+                not is_reviewer or _feature(request, Feature.RESPONSES)
+            ) else None
         if row is None and key.startswith("general-") and item["id"] == file_id:
             row = db.execute("""SELECT attachment_name AS name,attachment_data AS content
                 FROM general_feedback WHERE id=? AND attachment_data IS NOT NULL""",

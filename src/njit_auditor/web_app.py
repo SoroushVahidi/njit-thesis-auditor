@@ -1959,10 +1959,14 @@ def _render(
     context = {**context, "offline_mode": getattr(request.app.state, "offline_mode", False)}
     if not context["offline_mode"]:
         from njit_auditor.admin_feedback import (
+            WorkspaceFeature,
+            _enabled,
             _reviewer_enabled,
+            feedback_attachments_allowed,
             reviewer_session,
             session,
             workspace_enabled,
+            workspace_feature_enabled,
         )
 
         admin_session = session(request)
@@ -1971,6 +1975,23 @@ def _render(
         context["admin_csrf_token"] = admin_session["csrf_token"] if admin_session else ""
         context["reviewer_beta_enabled"] = _reviewer_enabled(request)
         context["reviewer_workspace"] = workspace_enabled(request)
+        context["admin_workspace"] = workspace_feature_enabled(
+            request, WorkspaceFeature.ADMIN_MANAGEMENT,
+        )
+        context["admin_login_available"] = _enabled(request)
+        context["workspace_history"] = workspace_feature_enabled(
+            request, WorkspaceFeature.FEEDBACK_HISTORY,
+        )
+        context["workspace_responses"] = workspace_feature_enabled(
+            request, WorkspaceFeature.RESPONSES,
+        )
+        context["workspace_audit_history"] = workspace_feature_enabled(
+            request, WorkspaceFeature.AUDIT_HISTORY,
+        )
+        context["workspace_storage"] = workspace_feature_enabled(
+            request, WorkspaceFeature.DOCUMENT_STORAGE,
+        )
+        context["feedback_attachments"] = feedback_attachments_allowed(request)
         context["reviewer_mode"] = reviewer_auth is not None
         context["reviewer_csrf_token"] = reviewer_auth["csrf_token"] if reviewer_auth else ""
     if context["offline_mode"]:
@@ -2585,23 +2606,27 @@ async def job_page(request: Request, job_id: str, sort: str = SORT_MODE_DEFAULT)
         _FINDING_MAX_FILES,
         CLASSIFICATIONS,
         MAX_ATTACHMENT_BYTES,
+        _general_auth,
+        feedback_attachments_allowed,
         list_feedback_for_audit,
-        reviewer_session,
-        session,
     )
 
-    admin_auth = session(request)
-    reviewer_auth = reviewer_session(request)
-    auth = admin_auth or reviewer_auth
+    auth, reviewer = _general_auth(request)
     response_private = auth is not None and job.state == "complete"
     if auth is not None and response_private:
         by_finding: dict[str, list[dict[str, Any]]] = {}
-        owner_id = auth["admin_id"] if admin_auth is None else None
+        owner_id = auth["admin_id"] if reviewer else None
+        allow_attachments = feedback_attachments_allowed(request)
         for record in list_feedback_for_audit(job_id, owner_id=owner_id):
-            if admin_auth is None and not record["attachments"]:
+            if not allow_attachments:
+                record["attachments"] = []
+            if reviewer and not record["attachments"]:
                 continue
             by_finding.setdefault(record["finding_ref"], []).append(record)
         context.update(
+            finding_feedback_enabled=True,
+            finding_feedback_role="Reviewer" if reviewer else "Administrator",
+            finding_feedback_csrf=auth["csrf_token"],
             admin_feedback_by_finding=by_finding,
             admin_feedback_classifications=CLASSIFICATIONS,
             feedback_notice=request.query_params.get("feedback") == "saved",

@@ -5,21 +5,23 @@
   <h1>General feedback</h1>
   <p>Share feedback about the auditor that is not tied to a specific finding.</p>
   {% if notice %}<div class="alert-info" role="status">General feedback saved.</div>{% endif %}
-  <form class="card" action="/reviewer/general-feedback" method="post" enctype="multipart/form-data">
-    <input type="hidden" name="csrf_token" value="{{ reviewer_csrf_token if reviewer_mode else admin_csrf_token }}">
-    <label for="general-comment">Your feedback (optional if you attach a file)</label>
+  <form class="card" action="/reviewer/general-feedback" method="post"{% if feedback_attachments %} enctype="multipart/form-data"{% endif %}>
+    <input type="hidden" name="csrf_token" value="{{ general_csrf_token }}">
+    <label for="general-comment">Your feedback{% if feedback_attachments %} (optional if you attach a file){% endif %}</label>
     <textarea id="general-comment" name="comment" maxlength="4000" style="width:100%;min-height:8rem"></textarea>
+    {% if feedback_attachments %}
     <label for="general-attachment">Image or document (optional, up to {{ max_attachment_mb }} MB)</label>
     <input id="general-attachment" type="file" name="attachment" accept=".png,.jpg,.jpeg,.pdf,.docx,image/png,image/jpeg,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document">
     <p>Accepted formats: PNG, JPEG, PDF, DOCX. Upload only material you are authorized to share; do not attach confidential or embargoed dissertations.</p>
     <p>Files must be complete and unencrypted. Images may contain up to 16 million pixels; PDFs up to 500 pages. DOCX packages may expand to at most 32 MiB, with additional entry and XML limits.</p>
-    {% if reviewer_workspace %}
+    {% if reviewer_workspace or admin_workspace %}
     <p>Your feedback is kept in the account history and visible to administrators.</p>
     <label><input type="checkbox" name="retain_attachments" value="yes"> I authorize retention of the selected file with this feedback.</label>
     {% endif %}
+    {% endif %}
     <button type="submit">Send general feedback</button>
   </form>
-  <h2>{{ 'Your previous general feedback' if reviewer_mode else 'General feedback received' }}</h2>
+  <h2>{{ 'Your previous general feedback' if general_reviewer else 'General feedback received' }}</h2>
   {% if not items %}<p>No general feedback has been submitted yet.</p>{% endif %}
   {% for item in items %}
   <article class="card" style="overflow-wrap:anywhere">

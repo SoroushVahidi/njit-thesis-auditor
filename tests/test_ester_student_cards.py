@@ -99,7 +99,7 @@ def test_synthetic_results_cards_and_drilldown_agree(web: tuple[TestClient, Any]
         True
     ] * len(cards)
     assert 'id="filter-rule"' in body and 'id="sort-problems"' in body
-    assert 'position.textContent = "Finding " + visible' in body
+    assert 'position.textContent = "Finding " + (index + 1) + " of " + visible' in body
     assert "Open highlighted PDF" in body or "Open PDF" in body
     for card in cards:
         assert "Problem " not in card.split("<details", 1)[0]

@@ -9,7 +9,7 @@ institutional credentials in this application. Administrators sign in at
 
 | Record | Access and retention |
 | --- | --- |
-| Do not retain this document after processing | Default. The engine reads PDF bytes in memory. The detailed findings appear in the first response. The workspace stores the audit date, revision, opaque audit and document references, the count of checks that could not run, rule and issue identifiers, severity, and PDF page numbers. |
+| Do not retain this document after processing | Default. The engine reads PDF bytes in memory. The detailed findings appear in the first response. With metadata-only audit history enabled, the workspace stores the audit date, revision, opaque references, skipped-check count, rule and issue identifiers, severity, and PDF page numbers. The feedback-only pilot processes the PDF without creating an audit history record. |
 | Save this document to my account | The owner can view and download the PDF, see detailed findings, rerun the current auditor, compare runs, and open associated feedback. |
 | Delete a saved document | Removes the PDF, filename, and detailed results from the active database. Metadata and submitted feedback remain. Apply the approved retention schedule to backup copies and volume snapshots. |
 | Feedback and replies | The submitting reviewer and authorized administrators can read the original feedback and download authorized support files. Administrators can add private notes. The website gives administrators no route for downloading private documents or detailed workspace audit results. |
@@ -23,14 +23,40 @@ logging workspace URLs or queries containing reviewer identifiers. Apply an
 approved crash-dump, swap, and backup policy to the service host. Use the existing
 operational access boundary for anyone who can read files on the host.
 
-Only enable `NJIT_AUDITOR_REVIEWER_WORKSPACE_ENABLED=1` on the POSIX web service
-after HTTPS validation and release approval, with
-`NJIT_AUDITOR_ADMIN_ENABLED=1` and `NJIT_AUDITOR_ADMIN_HTTPS_VERIFIED=1`.
-Disable `NJIT_AUDITOR_REVIEWER_HTTP_BETA_ENABLED` on that service at cutover.
-The workspace flag also blocks reviewer login over HTTP even if the legacy flag
-is present. HTTPS reviewer sessions use a separate secure cookie and session
-key namespace. Reviewer sessions check role, account activity, and expiration.
-Write actions also check the request origin and session CSRF token.
+## Server-side release gates
+
+The secure workspace requires `NJIT_AUDITOR_REVIEWER_WORKSPACE_ENABLED=1`,
+`NJIT_AUDITOR_ADMIN_HTTPS_VERIFIED=1`, an HTTPS request, a private account
+database, and a session signing key. Enable it on the POSIX web service after
+transport validation and institutional approval. Disable the legacy
+`NJIT_AUDITOR_REVIEWER_HTTP_BETA_ENABLED` at cutover. The secure workspace switch
+also blocks legacy reviewer login over HTTP. With that switch off, the established
+legacy reviewer submission flow continues under its existing configuration.
+
+Each capability flag below uses the prefix `NJIT_AUDITOR_WORKSPACE_` and defaults
+to disabled. The workspace switch alone leaves these capabilities disabled.
+
+| Suffix | Effect and prerequisites |
+| --- | --- |
+| `FEEDBACK_HISTORY` | Reviewer login, My Feedback, document-reference and rule filters, and account progress. |
+| `RESPONSES` | Developer explanations and requests, reviewer-visible conversation and reviewer replies. Reviewer access also needs `FEEDBACK_HISTORY`. Administrator authorship needs `ADMIN_MANAGEMENT`. |
+| `AUDIT_HISTORY` | Reviewer login and minimized history from future audit runs. Runs can be reopened as metadata. |
+| `DOCUMENT_STORAGE` | With `AUDIT_HISTORY`, enables explicitly saved PDFs, detailed records, download, rerun, compare, and delete. |
+| `ATTACHMENT_STORAGE` | Allows authorized support files on an otherwise permitted submission or reply. Also controls pre-existing workspace and legacy feedback attachment downloads in secure workspace mode. |
+| `ADMIN_MANAGEMENT` | Advanced moderation, private notes, deployment evidence, and export. Requires `NJIT_AUDITOR_ADMIN_ENABLED=1` and an active administrator role. |
+| `HISTORICAL_MIGRATION` | Allows the local reconciliation CLI preview and apply commands. Use a separately authorized operator environment. The web service needs no migration flag. |
+
+Reviewer sessions use a secure cookie and a role-specific session key namespace.
+Routes check capability, active account, role, and object ownership. Writes also
+check request origin and the session CSRF token. Disabled routes block direct
+access to existing records, including downloads, comparison views and uploads.
+
+A feedback-only pilot enables `FEEDBACK_HISTORY` and `RESPONSES`. It can accept
+text replies and process one-shot PDF audits in memory. An operator can enable
+`ADMIN_MANAGEMENT` independently for designated administrators. Leave
+`AUDIT_HISTORY`, `DOCUMENT_STORAGE`, `ATTACHMENT_STORAGE` and
+`HISTORICAL_MIGRATION` disabled on the web service. Disable proxy buffering to disk
+and body logging, and approve crash-dump, swap and backup policies before release.
 
 ## Workflow and counts
 
@@ -47,7 +73,7 @@ Set a precise request when choosing either status that awaits the reviewer.
 Submitting a reply moves an item awaiting the reviewer back to **Under review**.
 An implementation requires a version. A verified resolution also requires
 evidence for that specific case. Record the deployment separately when known.
-The resolution percentage is verified items divided by total items. The unresolved
+The resolution percentage is verified items divided by total submitted receipts. The dashboard shows verified and deployed separately. Duplicate receipts contribute to submissions and follow their canonical case without adding to the verified totals. The unresolved
 count excludes verified items, valid findings, duplicates, and items closed with
 an explanation. Earlier legacy closures require evidence review before promotion.
 
@@ -64,8 +90,10 @@ On an isolated staging database first, then during an approved cutover, run:
 
 ```sh
 python -m njit_auditor.reviewer_workspace_migration provision --backup /private/new-backup.sqlite3
+export NJIT_AUDITOR_WORKSPACE_HISTORICAL_MIGRATION=1
 python -m njit_auditor.reviewer_workspace_migration reconcile /private/reviewed-manifest.json
 python -m njit_auditor.reviewer_workspace_migration reconcile /private/reviewed-manifest.json --apply --backup /private/pre-import.sqlite3
+unset NJIT_AUDITOR_WORKSPACE_HISTORICAL_MIGRATION
 ```
 
 Provisioning is additive. It requires a fresh private backup path when the

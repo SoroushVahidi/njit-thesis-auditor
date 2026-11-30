@@ -14,6 +14,7 @@ import time
 from collections.abc import AsyncGenerator, Iterator
 from contextlib import contextmanager
 from datetime import datetime, timezone
+from enum import Enum
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
@@ -86,15 +87,20 @@ def _required_key() -> bytes:
     return key
 
 
-def _enabled(request: Request) -> bool:
+def _verified_https(request: Request) -> bool:
     return (
         not getattr(request.app.state, "offline_mode", False)
-        and os.getenv("NJIT_AUDITOR_ADMIN_ENABLED") == "1"
         and os.getenv("NJIT_AUDITOR_ADMIN_HTTPS_VERIFIED") == "1"
         and request.url.scheme == "https"
         and _secret_key() is not None
         and bool(os.getenv("NJIT_AUDITOR_ADMIN_DB_PATH", "").strip())
     )
+
+
+def _enabled(request: Request) -> bool:
+    if workspace_configured():
+        return workspace_feature_enabled(request, WorkspaceFeature.ADMIN_MANAGEMENT)
+    return _verified_https(request) and os.getenv("NJIT_AUDITOR_ADMIN_ENABLED") == "1"
 
 
 def _db_path() -> Path:
@@ -321,8 +327,47 @@ def workspace_configured() -> bool:
     return os.getenv("NJIT_AUDITOR_REVIEWER_WORKSPACE_ENABLED") == "1"
 
 
+class WorkspaceFeature(str, Enum):
+    FEEDBACK_HISTORY = "FEEDBACK_HISTORY"
+    RESPONSES = "RESPONSES"
+    AUDIT_HISTORY = "AUDIT_HISTORY"
+    DOCUMENT_STORAGE = "DOCUMENT_STORAGE"
+    ATTACHMENT_STORAGE = "ATTACHMENT_STORAGE"
+    ADMIN_MANAGEMENT = "ADMIN_MANAGEMENT"
+    HISTORICAL_MIGRATION = "HISTORICAL_MIGRATION"
+
+
+def workspace_feature_configured(feature: WorkspaceFeature) -> bool:
+    return os.getenv(f"NJIT_AUDITOR_WORKSPACE_{feature.value}") == "1"
+
+
+def workspace_feature_enabled(request: Request, feature: WorkspaceFeature) -> bool:
+    if not (os.name == "posix" and workspace_configured() and _verified_https(request)):
+        return False
+    if not workspace_feature_configured(feature):
+        return False
+    if feature is WorkspaceFeature.DOCUMENT_STORAGE:
+        return workspace_feature_configured(WorkspaceFeature.AUDIT_HISTORY)
+    if feature is WorkspaceFeature.ADMIN_MANAGEMENT:
+        return os.getenv("NJIT_AUDITOR_ADMIN_ENABLED") == "1"
+    return feature is not WorkspaceFeature.HISTORICAL_MIGRATION
+
+
 def workspace_enabled(request: Request) -> bool:
-    return os.name == "posix" and workspace_configured() and _enabled(request)
+    """Whether account-scoped reviewer routes may use the HTTPS session."""
+    return any(workspace_feature_enabled(request, feature) for feature in (
+        WorkspaceFeature.FEEDBACK_HISTORY, WorkspaceFeature.AUDIT_HISTORY,
+    ))
+
+
+def feedback_attachments_allowed(request: Request) -> bool:
+    return not workspace_configured() or workspace_feature_enabled(
+        request, WorkspaceFeature.ATTACHMENT_STORAGE,
+    )
+
+
+def _multipart(request: Request) -> bool:
+    return request.headers.get("content-type", "").split(";", 1)[0] == "multipart/form-data"
 
 
 def _reviewer_cookie(request: Request, *, login: bool = False) -> str:
@@ -753,7 +798,11 @@ async def dashboard(request: Request) -> Response:
     auth = reviewer_session(request) if reviewer_view else _require(request)
     if auth is None:
         return _general_deny(request, reviewer=reviewer_view)
-    if workspace_enabled(request):
+    if workspace_configured():
+        if reviewer_view and not workspace_feature_enabled(
+            request, WorkspaceFeature.FEEDBACK_HISTORY,
+        ):
+            return _general_deny(request, 404, reviewer=True)
         location = ("/reviewer/workspace/feedback?type=finding" if reviewer_view
                     else "/admin/feedback-progress")
         return RedirectResponse(location, status_code=303, headers={"Cache-Control": "no-store"})
@@ -795,14 +844,18 @@ _valid_general_attachment = valid_attachment
 
 
 def _general_auth(request: Request) -> tuple[dict[str, Any] | None, bool]:
-    if workspace_enabled(request) and request.url.path.startswith("/reviewer/"):
+    legacy = not workspace_configured()
+    reviewer_allowed = legacy or workspace_feature_enabled(
+        request, WorkspaceFeature.FEEDBACK_HISTORY,
+    )
+    if not legacy and reviewer_allowed and request.url.path.startswith("/reviewer/"):
         reviewer = reviewer_session(request)
         if reviewer is not None:
             return reviewer, True
     admin = session(request)
     if admin is not None:
         return admin, False
-    return reviewer_session(request), True
+    return (reviewer_session(request) if reviewer_allowed else None), True
 
 
 def _general_deny(request: Request, status: int = 403, message: str = "Access unavailable.",
@@ -833,7 +886,8 @@ async def general_feedback_page(request: Request) -> Response:
     except ValueError:
         return _general_deny(request, 400, "Invalid feedback page.", reviewer=is_reviewer)
     with _connection() as db:
-        query = """SELECT g.id, g.comment, g.attachment_name, g.created_at,
+        attachment_name = "g.attachment_name" if feedback_attachments_allowed(request) else "NULL"
+        query = f"""SELECT g.id, g.comment, {attachment_name} AS attachment_name, g.created_at,
             a.username AS submitted_by FROM general_feedback g
             JOIN admins a ON a.id=g.submitted_by_admin_id"""
         where = " WHERE g.submitted_by_admin_id=?" if is_reviewer else ""
@@ -849,6 +903,8 @@ async def general_feedback_page(request: Request) -> Response:
 
     response = web_app._render(request, "general_feedback.html", {
         "items": [dict(row) for row in rows],
+        "general_csrf_token": auth["csrf_token"],
+        "general_reviewer": is_reviewer,
         "notice": request.query_params.get("notice") == "saved",
         "max_attachment_mb": _GENERAL_ATTACHMENT_BYTES // (1024 * 1024),
         "page": page, "total_pages": total_pages,
@@ -866,7 +922,10 @@ async def save_general_feedback(request: Request) -> Response:
         return _general_deny(request)
     if not _origin_ok(request, reviewer=is_reviewer):
         return _general_deny(request)
-    if request.headers.get("content-type", "").split(";", 1)[0] != "multipart/form-data":
+    allow_attachments = feedback_attachments_allowed(request)
+    if _multipart(request) and not allow_attachments:
+        return _general_deny(request, 404, "Attachments unavailable.", reviewer=is_reviewer)
+    if not _multipart(request) and allow_attachments:
         return _general_deny(request, 400, "Use the feedback form.", reviewer=is_reviewer)
     try:
         declared = int(request.headers.get("content-length", "0") or "0")
@@ -886,7 +945,7 @@ async def save_general_feedback(request: Request) -> Response:
     attachment: UploadFile | None = None
     form: FormData | None = None
     try:
-        if workspace_enabled(request):
+        if workspace_configured():
             form = await _finding_form(request, max_bytes=_GENERAL_REQUEST_BYTES,
                                        max_files=1, memory_only=True)
         else:
@@ -943,7 +1002,7 @@ async def save_general_feedback(request: Request) -> Response:
     except (sqlite3.Error, OSError):
         return _general_deny(request, 503, "Your feedback was not saved. Please try again.",
                              reviewer=is_reviewer)
-    except (ValueError, MultiPartException, UnicodeDecodeError):
+    except (ValueError, TypeError, MultiPartException, UnicodeDecodeError):
         return _general_deny(request, 400, "Invalid feedback or attachment.",
                              reviewer=is_reviewer)
     finally:
@@ -954,6 +1013,8 @@ async def save_general_feedback(request: Request) -> Response:
 
 @router.get("/reviewer/general-feedback/{feedback_id}/attachment")
 async def download_general_attachment(request: Request, feedback_id: str) -> Response:
+    if not feedback_attachments_allowed(request):
+        return _general_deny(request, 404, "Attachment unavailable.")
     auth, is_reviewer = _general_auth(request)
     if auth is None:
         return _general_deny(request)
@@ -980,6 +1041,8 @@ def _private_attachment(filename: str | None, content: bytes) -> Response:
 async def download_finding_attachment(
     request: Request, feedback_id: str, attachment_id: str,
 ) -> Response:
+    if not feedback_attachments_allowed(request):
+        return _general_deny(request, 404, "Attachment unavailable.")
     auth, is_reviewer = _general_auth(request)
     if auth is None:
         return _general_deny(request)
@@ -1085,8 +1148,10 @@ async def save_finding_feedback(request: Request, job_id: str, finding_id: str) 
 
     if auth is None or not _origin_ok(request, reviewer=is_reviewer):
         return fail(403, "Sign in again before submitting feedback.")
+    if _multipart(request) and not feedback_attachments_allowed(request):
+        return fail(404, "Attachments unavailable.")
     try:
-        secure_workspace = workspace_enabled(request)
+        secure_workspace = workspace_configured()
         form = await _finding_form(request, max_fields=4 if secure_workspace else 3,
                                    memory_only=secure_workspace)
         try:
@@ -1177,7 +1242,7 @@ async def update_feedback(request: Request, feedback_id: str) -> Response:
     auth = _require(request)
     if auth is None:
         return _deny(request)
-    if workspace_enabled(request):
+    if workspace_configured():
         return _deny(request, 409, "Use the feedback management page for a recorded update.")
     try:
         form = await _form(request)
