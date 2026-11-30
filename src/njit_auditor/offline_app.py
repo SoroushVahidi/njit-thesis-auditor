@@ -385,7 +385,7 @@ def create_offline_app(
 
     for route in web_app.app.router.routes:
         if (isinstance(route, Route) and route.path not in _DISALLOWED
-                and not route.path.startswith("/admin/")
+                and not route.path.startswith(("/admin/", "/reviewer/"))
                 and not route.path.endswith("/feedback/{finding_id}")):
             offline.router.routes.append(route)
 

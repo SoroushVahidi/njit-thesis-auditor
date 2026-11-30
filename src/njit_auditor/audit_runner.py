@@ -262,7 +262,7 @@ def collect_tex_findings(
 
 def collect_pdf_layout_findings(
     pdf_doc: PdfDocument,
-    pdf_path: str | Path,
+    pdf_path: str | Path | bytes,
     *,
     options: AuditOptions | None = None,
     check_failures: list[str] | None = None,
@@ -296,7 +296,7 @@ def collect_pdf_layout_findings(
             check_failures.append(name)
             return []
 
-    path_str = str(pdf_path)
+    pdf_source = pdf_path if isinstance(pdf_path, bytes) else str(pdf_path)
     audit_options = options or DEFAULT_AUDIT_OPTIONS
     wrapper_pages = detect_digital_commons_wrapper_pages(pdf_doc)
     content_doc = without_wrapper_pages(pdf_doc, wrapper_pages)
@@ -376,7 +376,7 @@ def collect_pdf_layout_findings(
     findings.extend(run_check(check_pdf_biosketch_publication_ordering, content_doc))
     findings.extend(run_check(check_pdf_approval_page_committee_blocks, content_doc))
     findings.extend(run_check(check_pdf_title_capitalization, content_doc))
-    findings.extend(run_check(run_pdf_annotation_rule, path_str, skip_pages=wrapper_pages))
+    findings.extend(run_check(run_pdf_annotation_rule, pdf_source, skip_pages=wrapper_pages))
     if wrapper_pages:
         wrapper_meta = digital_commons_wrapper_metadata(sorted(wrapper_pages))
         first_page = min(wrapper_pages)
@@ -423,7 +423,7 @@ def collect_pdf_layout_findings(
 
 
 def run_pdf_audit_full(
-    pdf_path: str | Path,
+    pdf_path: str | Path | bytes,
     *,
     options: AuditOptions | None = None,
     check_failures: list[str] | None = None,
@@ -434,7 +434,7 @@ def run_pdf_audit_full(
     See :func:`collect_pdf_layout_findings` for *check_failures*.
     """
     try:
-        pdf_doc = load_pdf_layout(str(pdf_path))
+        pdf_doc = load_pdf_layout(pdf_path if isinstance(pdf_path, bytes) else str(pdf_path))
     except (FileDataError, ValueError, RuntimeError) as exc:
         raise AuditError(f"Cannot read PDF: {exc}") from exc
 

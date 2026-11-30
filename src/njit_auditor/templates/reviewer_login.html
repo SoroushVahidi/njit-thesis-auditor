@@ -5,6 +5,7 @@
   <h1>Reviewer Access</h1>
   {% if error %}<div class="alert-error" role="alert">{{ error }}</div>{% endif %}
   {% if login_csrf %}
+  {% if reviewer_workspace %}<p>Use the password issued for this auditor account. Keep your NJIT password for university sign-in.</p>{% endif %}
   <form action="/reviewer/login" method="post">
     <input type="hidden" name="csrf_token" value="{{ login_csrf }}">
     <input type="hidden" name="next" value="{{ next_url }}">

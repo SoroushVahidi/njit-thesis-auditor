@@ -25,9 +25,10 @@ from pathlib import Path
 from typing import Any
 from weakref import WeakValueDictionary
 
-from fastapi import BackgroundTasks, FastAPI, File, Request, UploadFile
+from fastapi import BackgroundTasks, FastAPI, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.templating import Jinja2Templates
+from starlette.datastructures import UploadFile
 from starlette.types import Receive, Scope, Send
 
 from njit_auditor.analytics import web as analytics_web
@@ -1957,13 +1958,19 @@ def _render(
     templates = getattr(request.app.state, "templates", _templates)
     context = {**context, "offline_mode": getattr(request.app.state, "offline_mode", False)}
     if not context["offline_mode"]:
-        from njit_auditor.admin_feedback import _reviewer_enabled, reviewer_session, session
+        from njit_auditor.admin_feedback import (
+            _reviewer_enabled,
+            reviewer_session,
+            session,
+            workspace_enabled,
+        )
 
         admin_session = session(request)
         reviewer_auth = reviewer_session(request)
         context["admin_mode"] = admin_session is not None
         context["admin_csrf_token"] = admin_session["csrf_token"] if admin_session else ""
         context["reviewer_beta_enabled"] = _reviewer_enabled(request)
+        context["reviewer_workspace"] = workspace_enabled(request)
         context["reviewer_mode"] = reviewer_auth is not None
         context["reviewer_csrf_token"] = reviewer_auth["csrf_token"] if reviewer_auth else ""
     if context["offline_mode"]:
@@ -2439,29 +2446,30 @@ async def index(
 async def submit_audit(
     request: Request,
     background_tasks: BackgroundTasks,
-    file: UploadFile | None = File(default=None),
 ) -> RedirectResponse | HTMLResponse:
+    from njit_auditor.admin_feedback import reviewer_session, workspace_enabled
+
+    if workspace_enabled(request) and reviewer_session(request):
+        return RedirectResponse("/reviewer/workspace#upload", 303,
+                                headers={"Cache-Control": "no-store"})
     try:
         analytics_web.submission_attempt(request.app, "upload")
     except Exception:  # noqa: BLE001
         pass
     # Reject old clients explicitly, even when they also attach a valid file.
     # Inspect all values so duplicate legacy fields cannot bypass the policy.
-    form = await request.form()
-    if any(
-        str(value).strip()
-        for key, value in form.multi_items()
-        if key.lower() in {"pdf_url", "document_url", "doc_url", "url"}
-    ) or file is None:
-        return _submission_error(_UPLOAD_REQUIRED_ERROR)
-
-    filename = file.filename or "upload.bin"
-    ext = Path(filename).suffix.lower()
-
-    if ext != ".pdf":
-        return _submission_error(_PDF_ONLY_ERROR)
-
-    content = await file.read(MAX_UPLOAD_BYTES + 1)
+    async with request.form() as form:
+        file = form.get("file")
+        if any(
+            str(value).strip()
+            for key, value in form.multi_items()
+            if key.lower() in {"pdf_url", "document_url", "doc_url", "url"}
+        ) or not isinstance(file, UploadFile):
+            return _submission_error(_UPLOAD_REQUIRED_ERROR)
+        filename = file.filename or "upload.bin"
+        if Path(filename).suffix.lower() != ".pdf":
+            return _submission_error(_PDF_ONLY_ERROR)
+        content = await file.read(MAX_UPLOAD_BYTES + 1)
     if len(content) > MAX_UPLOAD_BYTES:
         return _submission_error(f"File exceeds the {MAX_UPLOAD_MB} MB limit.", status_code=413)
 
@@ -3592,5 +3600,7 @@ async def rules_page(request: Request) -> HTMLResponse:
 
 # Registered last so the offline application can explicitly omit these web-only routes.
 from njit_auditor.admin_feedback import router as admin_feedback_router  # noqa: E402
+from njit_auditor.reviewer_workspace import router as reviewer_workspace_router  # noqa: E402
 
 app.include_router(admin_feedback_router)
+app.include_router(reviewer_workspace_router)

@@ -657,6 +657,9 @@
                  accept=".png,.jpg,.jpeg,.pdf,.docx" aria-describedby="attachment-hint-{{ f.finding_id }}"
                  data-max-files="{{ feedback_max_files }}" data-max-bytes="{{ feedback_max_bytes }}">
           <p id="attachment-hint-{{ f.finding_id }}" class="file-hint">Up to {{ feedback_max_files }} files, {{ feedback_max_bytes // 1048576 }} MiB each. PNG, JPEG, PDF, or DOCX. Use redacted excerpts where possible.</p>
+          {% if reviewer_workspace %}
+          <label><input type="checkbox" name="retain_attachments" value="yes"> I authorize retention of the selected files with this feedback.</label>
+          {% endif %}
           <ul class="feedback-selected-files" aria-label="Selected supporting files" hidden></ul>
           <progress class="feedback-upload-progress" aria-label="Feedback upload progress" max="100" hidden></progress>
           <p class="feedback-upload-status" role="status"></p>

@@ -105,7 +105,10 @@ jobs:
           NJIT_TEST_MINIMUM_MULTIPART: '1'
           PYTEST_DISABLE_PLUGIN_AUTOLOAD: '1'
           PYTHONDONTWRITEBYTECODE: '1'
-        run: python -m pytest -q -p no:cacheprovider tests/test_http_reviewer_beta.py tests/test_admin_feedback.py
+        run: >-
+          python -m pytest -q -p no:cacheprovider
+          tests/test_http_reviewer_beta.py tests/test_admin_feedback.py
+          tests/test_reviewer_workspace.py
 
   browser:
     name: Synthetic browser checks (3.12)

@@ -37,6 +37,8 @@ _COOKIE = "__Host-njit-admin"
 _LOGIN_CSRF = "__Host-njit-admin-login-csrf"
 _REVIEWER_COOKIE = "njit-reviewer-beta"
 _REVIEWER_LOGIN_CSRF = "njit-reviewer-beta-login-csrf"
+_SECURE_REVIEWER_COOKIE = "__Host-njit-reviewer"
+_SECURE_REVIEWER_LOGIN_CSRF = "__Host-njit-reviewer-login-csrf"
 _REVIEWER_USERNAMES = {"soroush", "ester"}
 _SESSION_SECONDS = 8 * 3600
 CLASSIFICATIONS = {
@@ -304,6 +306,8 @@ def _session_csrf(token: str) -> str:
 
 
 def _reviewer_enabled(request: Request) -> bool:
+    if workspace_configured():
+        return workspace_enabled(request)
     return (
         not getattr(request.app.state, "offline_mode", False)
         and os.getenv("NJIT_AUDITOR_REVIEWER_HTTP_BETA_ENABLED") == "1"
@@ -311,6 +315,25 @@ def _reviewer_enabled(request: Request) -> bool:
         and _secret_key() is not None
         and bool(os.getenv("NJIT_AUDITOR_ADMIN_DB_PATH", "").strip())
     )
+
+
+def workspace_configured() -> bool:
+    return os.getenv("NJIT_AUDITOR_REVIEWER_WORKSPACE_ENABLED") == "1"
+
+
+def workspace_enabled(request: Request) -> bool:
+    return os.name == "posix" and workspace_configured() and _enabled(request)
+
+
+def _reviewer_cookie(request: Request, *, login: bool = False) -> str:
+    if workspace_enabled(request):
+        return _SECURE_REVIEWER_LOGIN_CSRF if login else _SECURE_REVIEWER_COOKIE
+    return _REVIEWER_LOGIN_CSRF if login else _REVIEWER_COOKIE
+
+
+def _reviewer_session_key(request: Request, token: str) -> str:
+    # Invalidate HTTP credentials at the HTTPS boundary even if a cookie is renamed.
+    return _token_hash("https-reviewer:" + token if workspace_enabled(request) else token)
 
 
 def _session_for(request: Request, cookie: str, role: str) -> dict[str, Any] | None:
@@ -327,7 +350,8 @@ def _session_for(request: Request, cookie: str, role: str) -> dict[str, Any] | N
                 """SELECT s.expires_at, a.id AS admin_id, a.username, a.display_name
                 FROM sessions AS s JOIN admins AS a ON a.id=s.admin_id
                 WHERE s.token_hash=? AND a.active=1 AND a.role=?""",
-                (_token_hash(token), role),
+                ((_reviewer_session_key(request, token) if role == "reviewer"
+                  else _token_hash(token)), role),
             ).fetchone()
     except (OSError, ValueError, RuntimeError, sqlite3.Error):
         return None
@@ -341,24 +365,25 @@ def session(request: Request) -> dict[str, Any] | None:
 
 
 def reviewer_session(request: Request) -> dict[str, Any] | None:
-    return _session_for(request, _REVIEWER_COOKIE, "reviewer")
+    return _session_for(request, _reviewer_cookie(request), "reviewer")
 
 
 def _origin_ok(request: Request, *, reviewer: bool = False) -> bool:
-    expected = f"{'http' if reviewer else 'https'}://{request.url.netloc}"
+    expected = f"{'http' if reviewer and not workspace_enabled(request) else 'https'}://" \
+               f"{request.url.netloc}"
     return request.headers.get("origin") == expected
 
 
-async def _form(request: Request) -> dict[str, str]:
+async def _form(request: Request, *, limit: int = 12000) -> dict[str, str]:
     content_type = request.headers.get("content-type", "").split(";", 1)[0]
     if content_type != "application/x-www-form-urlencoded":
         raise ValueError("Unsupported form type")
-    if int(request.headers.get("content-length", "0") or "0") > 12000:
+    if int(request.headers.get("content-length", "0") or "0") > limit:
         raise ValueError("Form too large")
     body = bytearray()
     async for chunk in request.stream():
         body.extend(chunk)
-        if len(body) > 12000:
+        if len(body) > limit:
             raise ValueError("Form too large")
     try:
         parsed = parse_qs(body.decode("utf-8"), keep_blank_values=True)
@@ -375,7 +400,7 @@ def _csrf_ok(request: Request, submitted: str, authenticated: dict[str, Any] | N
         return False
     expected = (
         authenticated["csrf_token"] if authenticated else request.cookies.get(
-            _REVIEWER_LOGIN_CSRF if reviewer else _LOGIN_CSRF, "")
+            _reviewer_cookie(request, login=True) if reviewer else _LOGIN_CSRF, "")
     )
     return (bool(expected) and str(expected).isascii() and isinstance(submitted, str)
             and submitted.isascii() and hmac.compare_digest(str(expected), submitted))
@@ -399,13 +424,14 @@ def _require(request: Request) -> dict[str, Any] | None:
 def _authorization_current(db: sqlite3.Connection, request: Request, admin_id: str,
                            *, reviewer: bool = False) -> bool:
     """Recheck revocation under the same write lock used for the feedback change."""
-    token = request.cookies.get(_REVIEWER_COOKIE if reviewer else _COOKIE, "")
+    token = request.cookies.get(_reviewer_cookie(request) if reviewer else _COOKIE, "")
     if not token:
         return False
     row = db.execute(
         """SELECT 1 FROM sessions AS s JOIN admins AS a ON a.id=s.admin_id
         WHERE s.token_hash=? AND s.admin_id=? AND s.expires_at>? AND a.active=1 AND a.role=?""",
-        (_token_hash(token), admin_id, int(time.time()), "reviewer" if reviewer else "admin"),
+        ((_reviewer_session_key(request, token) if reviewer else _token_hash(token)),
+         admin_id, int(time.time()), "reviewer" if reviewer else "admin"),
     ).fetchone()
     return row is not None
 
@@ -535,8 +561,10 @@ async def logout(request: Request) -> Response:
     return response
 
 
-def _reviewer_next(value: str) -> str:
-    return value if re.fullmatch(r"/audits/[A-Za-z0-9_-]{1,100}", value) else "/"
+def _reviewer_next(request: Request, value: str) -> str:
+    if re.fullmatch(r"/audits/[A-Za-z0-9_-]{1,100}", value):
+        return value
+    return "/reviewer/workspace" if workspace_enabled(request) else "/"
 
 
 def _reviewer_deny(request: Request, status: int = 403,
@@ -557,14 +585,15 @@ async def reviewer_login_page(request: Request) -> Response:
 
     if not _reviewer_enabled(request):
         return _reviewer_deny(request, 503)
-    next_url = _reviewer_next(request.query_params.get("next", ""))
+    next_url = _reviewer_next(request, request.query_params.get("next", ""))
     if reviewer_session(request):
         return RedirectResponse(next_url, status_code=303)
     csrf = secrets.token_urlsafe(32)
     response = web_app._render(request, "reviewer_login.html", {
         "login_csrf": csrf, "next_url": next_url,
     })
-    response.set_cookie(_REVIEWER_LOGIN_CSRF, csrf, secure=False, httponly=True,
+    response.set_cookie(_reviewer_cookie(request, login=True), csrf,
+                        secure=workspace_enabled(request), httponly=True,
                         samesite="strict", path="/")
     response.headers["Cache-Control"] = "no-store"
     return response
@@ -579,7 +608,7 @@ async def reviewer_login(request: Request) -> Response:
         username = str(form.get("username", ""))
         password = str(form.get("password", ""))
         csrf = str(form.get("csrf_token", ""))
-        next_url = _reviewer_next(str(form.get("next", "")))
+        next_url = _reviewer_next(request, str(form.get("next", "")))
     except (ValueError, TypeError):
         return _reviewer_deny(request)
     if not _csrf_ok(request, csrf, None, reviewer=True):
@@ -601,7 +630,8 @@ async def reviewer_login(request: Request) -> Response:
         else:
             account = db.execute(
                 "SELECT id,password_hash,active FROM admins WHERE username=? AND role='reviewer'",
-                (canonical if canonical in _REVIEWER_USERNAMES else "",),
+                (canonical if workspace_enabled(request) or canonical in _REVIEWER_USERNAMES
+                 else "",),
             ).fetchone()
             usable = bool(account and account["active"] and
                           str(account["password_hash"]).startswith("$argon2id$"))
@@ -617,16 +647,18 @@ async def reviewer_login(request: Request) -> Response:
                 db.execute("DELETE FROM login_attempts WHERE bucket=?", (bucket,))
                 token = secrets.token_urlsafe(32)
                 db.execute("INSERT INTO sessions VALUES (?,?,?)", (
-                    _token_hash(token), account["id"], now + _SESSION_SECONDS
+                    _reviewer_session_key(request, token), account["id"], now + _SESSION_SECONDS
                 ))
     if denial_status:
         message = ("Too many login attempts. Try again later." if denial_status == 429
                    else "Invalid username or password.")
         return _reviewer_deny(request, denial_status, message, csrf, next_url)
     response = RedirectResponse(next_url, status_code=303)
-    response.set_cookie(_REVIEWER_COOKIE, token, secure=False, httponly=True,
+    response.set_cookie(_reviewer_cookie(request), token, secure=workspace_enabled(request),
+                        httponly=True,
                         samesite="strict", path="/", max_age=_SESSION_SECONDS)
-    response.delete_cookie(_REVIEWER_LOGIN_CSRF, path="/", secure=False,
+    response.delete_cookie(_reviewer_cookie(request, login=True), path="/",
+                           secure=workspace_enabled(request),
                            httponly=True, samesite="strict")
     response.headers["Cache-Control"] = "no-store"
     return response
@@ -645,9 +677,9 @@ async def reviewer_logout(request: Request) -> Response:
         return _reviewer_deny(request)
     with _connection() as db:
         db.execute("DELETE FROM sessions WHERE token_hash=?", (
-            _token_hash(request.cookies.get(_REVIEWER_COOKIE, "")),))
+            _reviewer_session_key(request, request.cookies.get(_reviewer_cookie(request), "")),))
     response = RedirectResponse("/", status_code=303)
-    response.delete_cookie(_REVIEWER_COOKIE, path="/", secure=False,
+    response.delete_cookie(_reviewer_cookie(request), path="/", secure=workspace_enabled(request),
                            httponly=True, samesite="strict")
     return response
 
@@ -721,6 +753,10 @@ async def dashboard(request: Request) -> Response:
     auth = reviewer_session(request) if reviewer_view else _require(request)
     if auth is None:
         return _general_deny(request, reviewer=reviewer_view)
+    if workspace_enabled(request):
+        location = ("/reviewer/workspace/feedback?type=finding" if reviewer_view
+                    else "/admin/feedback-progress")
+        return RedirectResponse(location, status_code=303, headers={"Cache-Control": "no-store"})
     filters = {key: request.query_params.get(key, "") for key in
                ("rule_id", "classification", "status", "from_date", "to_date")}
     if (filters["classification"] not in (*CLASSIFICATIONS, "")
@@ -759,6 +795,10 @@ _valid_general_attachment = valid_attachment
 
 
 def _general_auth(request: Request) -> tuple[dict[str, Any] | None, bool]:
+    if workspace_enabled(request) and request.url.path.startswith("/reviewer/"):
+        reviewer = reviewer_session(request)
+        if reviewer is not None:
+            return reviewer, True
     admin = session(request)
     if admin is not None:
         return admin, False
@@ -846,13 +886,17 @@ async def save_general_feedback(request: Request) -> Response:
     attachment: UploadFile | None = None
     form: FormData | None = None
     try:
-        form = await MultiPartParser(request.headers, limited_stream(),
-                                     max_files=1, max_fields=3,
-                                     max_part_size=12000).parse()
+        if workspace_enabled(request):
+            form = await _finding_form(request, max_bytes=_GENERAL_REQUEST_BYTES,
+                                       max_files=1, memory_only=True)
+        else:
+            form = await MultiPartParser(request.headers, limited_stream(),
+                                         max_files=1, max_fields=3,
+                                         max_part_size=12000).parse()
         fields = form.multi_items()
         if len(fields) != len({name for name, _ in fields}):
             raise ValueError("Duplicate form field")
-        if set(form.keys()) - {"csrf_token", "comment", "attachment"}:
+        if set(form.keys()) - {"csrf_token", "comment", "attachment", "retain_attachments"}:
             raise ValueError("Unexpected form field")
         csrf = form.get("csrf_token")
         comment = form.get("comment", "")
@@ -870,6 +914,9 @@ async def save_general_feedback(request: Request) -> Response:
         filename: str | None = None
         content: bytes | None = None
         if attachment is not None and attachment.filename:
+            if workspace_enabled(request) and form.get("retain_attachments") != "yes":
+                return _general_deny(request, 400, "Authorize retention of the selected file.",
+                                     reviewer=is_reviewer)
             filename = attachment.filename
             if (len(filename) > 120 or "\x00" in filename
                     or filename != Path(filename).name
@@ -966,7 +1013,10 @@ class _FindingInputError(MultiPartException):
         self.status = status
 
 
-async def _finding_form(request: Request) -> FormData:
+async def _finding_form(
+    request: Request, *, max_bytes: int = _FINDING_REQUEST_BYTES,
+    max_files: int = _FINDING_MAX_FILES, max_fields: int = 3, memory_only: bool = False,
+) -> FormData:
     if request.headers.get("content-type", "").split(";", 1)[0] != "multipart/form-data":
         try:
             return FormData(await _form(request))
@@ -977,7 +1027,7 @@ async def _finding_form(request: Request) -> FormData:
     if declared is not None:
         if not re.fullmatch(r"[0-9]{1,12}", declared):
             raise _FindingInputError("Invalid upload length.")
-        if int(declared) > _FINDING_REQUEST_BYTES:
+        if int(declared) > max_bytes:
             raise _FindingInputError("The files exceed the total upload limit.", 413)
 
     async def limited_stream() -> AsyncGenerator[bytes, None]:
@@ -985,7 +1035,7 @@ async def _finding_form(request: Request) -> FormData:
         try:
             async for chunk in request.stream():
                 total += len(chunk)
-                if total > _FINDING_REQUEST_BYTES:
+                if total > max_bytes:
                     raise _FindingInputError("The files exceed the total upload limit.", 413)
                 yield chunk
         except ClientDisconnect as exc:
@@ -993,8 +1043,10 @@ async def _finding_form(request: Request) -> FormData:
         if not parser.finished or (declared is not None and total != int(declared)):
             raise _FindingInputError("The upload was incomplete. Please try again.")
 
-    parser = _FindingMultipart(request.headers, limited_stream(), max_files=_FINDING_MAX_FILES,
-                               max_fields=3, max_part_size=12000)
+    parser = _FindingMultipart(request.headers, limited_stream(), max_files=max_files,
+                               max_fields=max_fields, max_part_size=16000 if memory_only else 12000)
+    if memory_only:
+        parser.spool_max_size = max_bytes
     return await parser.parse()
 
 
@@ -1034,11 +1086,14 @@ async def save_finding_feedback(request: Request, job_id: str, finding_id: str) 
     if auth is None or not _origin_ok(request, reviewer=is_reviewer):
         return fail(403, "Sign in again before submitting feedback.")
     try:
-        form = await _finding_form(request)
+        secure_workspace = workspace_enabled(request)
+        form = await _finding_form(request, max_fields=4 if secure_workspace else 3,
+                                   memory_only=secure_workspace)
         try:
             text_fields = ("csrf_token", "classification", "comment")
-            if (set(form.keys()) - {*text_fields, "attachment"}
-                    or any(len(form.getlist(key)) > 1 for key in text_fields)):
+            single = (*text_fields, "retain_attachments") if secure_workspace else text_fields
+            if (set(form.keys()) - {*single, "attachment"}
+                    or any(len(form.getlist(key)) > 1 for key in single)):
                 raise _FindingInputError("The feedback form contains unexpected fields.")
             csrf, classification, comment = (form.get(key, "") for key in text_fields)
             if not isinstance(csrf, str) or not _csrf_ok(request, csrf, auth, reviewer=is_reviewer):
@@ -1047,6 +1102,8 @@ async def save_finding_feedback(request: Request, job_id: str, finding_id: str) 
                     or not isinstance(comment, str) or len(comment) > 4000):
                 return fail(400, "Choose a classification and limit comments to 4000 characters.")
             files = await _finding_files(form)
+            if secure_workspace and files and form.get("retain_attachments") != "yes":
+                return fail(400, "Authorize retention of the selected files.")
         finally:
             await form.close()
     except _FindingInputError as exc:
@@ -1120,6 +1177,8 @@ async def update_feedback(request: Request, feedback_id: str) -> Response:
     auth = _require(request)
     if auth is None:
         return _deny(request)
+    if workspace_enabled(request):
+        return _deny(request, 409, "Use the feedback management page for a recorded update.")
     try:
         form = await _form(request)
     except (ValueError, TypeError):

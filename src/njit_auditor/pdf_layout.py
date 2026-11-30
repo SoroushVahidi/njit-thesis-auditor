@@ -312,11 +312,13 @@ def _horizontal_rule_bboxes(
     return rules
 
 
-def load_pdf_layout(pdf_path: str) -> PdfDocument:
+def load_pdf_layout(pdf_path: str | bytes) -> PdfDocument:
     """Load a layout-aware PDF model for downstream auditing."""
 
     pages: list[PdfPage] = []
-    with fitz.open(pdf_path) as doc:
+    document = (fitz.open(stream=pdf_path, filetype="pdf") if isinstance(pdf_path, bytes)
+                else fitz.open(pdf_path))
+    with document as doc:
         for page_index, page in enumerate(doc, start=1):
             page_width = float(page.rect.width)
             page_height = float(page.rect.height)
@@ -486,4 +488,4 @@ def load_pdf_layout(pdf_path: str) -> PdfDocument:
                 )
             pages.append(page_model)
 
-    return PdfDocument(path=pdf_path, pages=pages)
+    return PdfDocument(path=pdf_path if isinstance(pdf_path, str) else "", pages=pages)

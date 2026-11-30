@@ -13,6 +13,10 @@
     <input id="general-attachment" type="file" name="attachment" accept=".png,.jpg,.jpeg,.pdf,.docx,image/png,image/jpeg,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document">
     <p>Accepted formats: PNG, JPEG, PDF, DOCX. Upload only material you are authorized to share; do not attach confidential or embargoed dissertations.</p>
     <p>Files must be complete and unencrypted. Images may contain up to 16 million pixels; PDFs up to 500 pages. DOCX packages may expand to at most 32 MiB, with additional entry and XML limits.</p>
+    {% if reviewer_workspace %}
+    <p>Your feedback is kept in the account history and visible to administrators.</p>
+    <label><input type="checkbox" name="retain_attachments" value="yes"> I authorize retention of the selected file with this feedback.</label>
+    {% endif %}
     <button type="submit">Send general feedback</button>
   </form>
   <h2>{{ 'Your previous general feedback' if reviewer_mode else 'General feedback received' }}</h2>

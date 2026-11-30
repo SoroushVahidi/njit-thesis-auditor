@@ -8,7 +8,7 @@ from njit_auditor.models import AuditFinding, Severity
 
 
 def run_pdf_annotation_rule(
-    pdf_path: str,
+    pdf_path: str | bytes,
     *,
     skip_pages: set[int] | None = None,
 ) -> list[AuditFinding]:
@@ -17,7 +17,9 @@ def run_pdf_annotation_rule(
     findings: list[AuditFinding] = []
     skipped = skip_pages or set()
     try:
-        with fitz.open(pdf_path) as doc:
+        document = (fitz.open(stream=pdf_path, filetype="pdf") if isinstance(pdf_path, bytes)
+                    else fitz.open(pdf_path))
+        with document as doc:
             for page_number, page in enumerate(doc, start=1):
                 if page_number in skipped:
                     continue
