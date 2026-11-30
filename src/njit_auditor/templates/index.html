@@ -209,6 +209,9 @@
   {% endif %}
   <div class="card">
     <h2 style="margin-top:0;">Upload a file</h2>
+    {% if reviewer_workspace and reviewer_mode %}
+    <p><a class="btn" href="/reviewer/workspace#upload">Upload in My Workspace</a></p>
+    {% else %}
     <form action="/audits" method="post" enctype="multipart/form-data">
       <label for="file">Select PDF</label>
       <label
@@ -252,6 +255,7 @@
     <ul class="bullet-list" style="margin-top:0.75rem">
       <li><strong>PDF</strong> — checks margins, spacing, fonts, page numbering, headings, TOC, and more</li>
     </ul>
+    {% endif %}
   </div>
 
   <div class="card">

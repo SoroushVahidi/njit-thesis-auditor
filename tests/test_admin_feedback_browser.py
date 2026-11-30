@@ -50,7 +50,8 @@ uvicorn.run(web.app, host='127.0.0.1', port=int(sys.argv[1]),
 
 
 @contextmanager
-def admin_site(directory: Path):
+def admin_site(directory: Path, *, bootstrap: str = BOOTSTRAP,
+               extra_env: dict[str, str] | None = None):
     private = directory / "private"
     private.mkdir(mode=0o700)
     subprocess.run([
@@ -69,10 +70,10 @@ def admin_site(directory: Path):
            "NJIT_AUDITOR_ADMIN_SESSION_KEY": secrets.token_urlsafe(32),
            "NJIT_TEST_ADMIN_PASSWORD": password,
            "NJIT_AUDITOR_ADMIN_DB_PATH": str(private / "feedback.sqlite3"),
-           "NJIT_AUDITOR_WEB_RUNTIME_DIR": str(directory / "jobs")}
+           "NJIT_AUDITOR_WEB_RUNTIME_DIR": str(directory / "jobs"), **(extra_env or {})}
     with (directory / "server.log").open("wb") as log:
         process = subprocess.Popen(
-            [sys.executable, "-c", BOOTSTRAP, str(port), str(private), JOB_ID],
+            [sys.executable, "-c", bootstrap, str(port), str(private), JOB_ID],
             cwd=ROOT, env=env, stdout=log, stderr=log,
         )
         try:

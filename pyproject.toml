@@ -66,6 +66,7 @@ njit_auditor = [
   "templates/job.html",
   "templates/problem_group.html",
   "templates/reviewer_login.html",
+  "templates/reviewer_workspace.html",
   "templates/rules.html",
 ]
 

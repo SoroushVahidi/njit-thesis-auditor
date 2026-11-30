@@ -1,0 +1,299 @@
+{% extends "base.html" %}
+{% block title %}Reviewer Workspace — NJIT Thesis Auditor{% endblock %}
+{% block head_extra %}
+<style>
+  .workspace { overflow-wrap: anywhere; }
+  .workspace textarea { width: 100%; min-height: 5rem; }
+  .workspace fieldset { border: 1px solid #c6ced8; padding: .85rem; margin: .8rem 0; }
+  .workspace fieldset label { margin: .55rem 0; }
+  .workspace .fields, .workspace .stats { display: grid; gap: .85rem; grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr)); }
+  .workspace .fields input, .workspace .fields select { width: 100%; }
+  .workspace .stats div { border: 1px solid #d7dfe8; padding: .75rem; border-radius: .35rem; }
+  .workspace .stats dd { margin: .2rem 0 0; font-weight: 700; font-size: 1.3rem; }
+  .workspace .message { white-space: pre-wrap; }
+  .workspace .action { border-left: 4px solid #966115; }
+</style>
+{% endblock %}
+{% block content %}
+<div class="workspace">
+{% if view == 'dashboard' %}
+  <h1>My Workspace</h1>
+  <p><a href="/reviewer/workspace/feedback">My Feedback</a> · <a href="#upload">Audit a PDF</a> · <a href="#documents">Saved documents</a></p>
+  <section class="card" aria-labelledby="overview">
+    <h2 id="overview">Feedback overview</h2>
+    <dl class="stats">
+    {% for label, value in [
+      ('Total feedback submitted', stats.total), ('Resolved and verified', stats.verified),
+      ('Implemented, awaiting verification', stats.implemented), ('Under review or in progress', stats.review),
+      ('Awaiting action from you', stats.reviewer_action), ('Awaiting institutional decisions', stats.institution),
+      ('Other closed feedback', stats.closed), ('Submitted', stats.submitted),
+      ('Overall resolution percentage', stats.percentage ~ '%')] %}
+      <div><dt>{{ label }}</dt><dd>{{ value }}</dd></div>
+    {% endfor %}
+    </dl>
+    <p>Overall resolution is the share of all feedback items marked Resolved and verified.</p>
+  </section>
+  <section class="card action" aria-labelledby="action-required">
+    <h2 id="action-required">Action Required From You</h2>
+    {% if not actions %}<p>No additional information is currently requested.</p>{% endif %}
+    {% for item in actions %}
+    <article>
+      <h3><a href="/reviewer/workspace/feedback/{{ item.item_key }}">{{ item.rule_id or "General feedback" }} · {{ item.item_key }}</a></h3>
+      <p>{{ statuses[item.status] }}</p>
+      <p class="message">{{ item.request }}</p>
+      <p><a href="/reviewer/workspace/feedback/{{ item.item_key }}#reply">Reply to this request</a></p>
+    </article>
+    {% endfor %}
+  </section>
+  <div class="fields">
+    <section class="card">
+      <h2>Recently resolved feedback</h2>
+      {% if not resolved %}<p>No feedback has been verified yet.</p>{% endif %}
+      <ul>{% for item in resolved %}<li><a href="/reviewer/workspace/feedback/{{ item.item_key }}">{{ item.rule_id or "General feedback" }} · {{ item.item_key }}</a>{% if item.implementation %} · {{ item.implementation }}{% endif %}</li>{% endfor %}</ul>
+    </section>
+    <section class="card">
+      <h2>Recent status updates</h2>
+      {% if not recent %}<p>No status updates yet.</p>{% endif %}
+      <ul>{% for item in recent %}<li><a href="/reviewer/workspace/feedback/{{ item.item_key }}">{{ item.rule_id or "General feedback" }} · {{ statuses[item.status] }}</a>{% if item.implementation %} · {{ item.implementation }}{% endif %} · {{ item.status_at[:10] }}</li>{% endfor %}</ul>
+    </section>
+  </div>
+  <section class="card">
+    <h2>Rules with implemented changes</h2>
+    {% if not changed_rules %}<p>No rule changes have been recorded for your feedback yet.</p>{% endif %}
+    <ul>{% for rule, item in changed_rules.items() %}<li><a href="/reviewer/workspace/feedback?rule={{ rule|urlencode }}">{{ rule }}{% if rules.get(rule) %} · {{ rules[rule] }}{% endif %}</a> · {{ statuses[item.status] }} · {{ item.implementation }}</li>{% endfor %}</ul>
+  </section>
+  <div class="fields">
+    <section class="card">
+      <h2>Feedback by formatting rule</h2>
+      <ul>{% for rule, count in stats.rules|dictsort %}<li>{% if rules.get(rule) %}<a href="/reviewer/workspace/feedback?rule={{ rule|urlencode }}">{{ rule }} · {{ rules[rule] }}</a>{% elif rule != "No rule specified" %}<a href="/reviewer/workspace/feedback?rule={{ rule|urlencode }}">{{ rule }}</a>{% else %}{{ rule }}{% endif %} · {{ count }}</li>{% endfor %}</ul>
+      {% if not stats.rules %}<p>No feedback yet.</p>{% endif %}
+    </section>
+    <section class="card">
+      <h2>Feedback by document</h2>
+      <ul>{% for document, count in stats.documents|dictsort %}<li>{% if document != "No document specified" %}<a href="/reviewer/workspace/feedback?document={{ document|urlencode }}">{{ document }}</a>{% else %}{{ document }}{% endif %} · {{ count }}</li>{% endfor %}</ul>
+      {% if not stats.documents %}<p>No feedback yet.</p>{% endif %}
+    </section>
+  </div>
+  <section id="upload" class="card">
+    <h2>Audit a PDF</h2>
+    <p>Use PDFs you are authorized to process here. Your account keeps the audit date, software version, assigned audit and document references, the number of checks that could not run, and finding rule IDs, types, severity, and page numbers. Submitted feedback and any supporting files you authorize are kept independently.</p>
+    <form action="/reviewer/workspace/audits" method="post" enctype="multipart/form-data">
+      <input type="hidden" name="csrf_token" value="{{ reviewer.csrf_token }}">
+      <label for="workspace-file">Select PDF</label>
+      <input id="workspace-file" type="file" name="file" accept=".pdf" required>
+      <fieldset>
+        <legend>Document retention</legend>
+        <label><input type="radio" name="retention" value="discard" checked required> Do not retain this document after processing.</label>
+        <p>The PDF, filename, and any findings that quote the PDF are available only during this audit. Your history keeps the audit metadata described above.</p>
+        <label><input type="radio" name="retention" value="save" required> Save this document to my account for future access.</label>
+        <p>Keep the PDF, its filename, and detailed results for download, reruns, and comparisons. You can delete them from your workspace.</p>
+      </fieldset>
+      <button type="submit">Start audit</button>
+    </form>
+  </section>
+  <section id="documents" class="card">
+    <h2>Saved documents</h2>
+    {% if not documents %}<p>You have no saved documents.</p>{% endif %}
+    <ul>{% for document in documents %}<li><a href="/reviewer/workspace/documents/{{ document.id }}">{{ document.name }}</a> · {{ document.created_at[:10] }}</li>{% endfor %}</ul>
+    <h2>Recent audits</h2>
+    {% if not audits %}<p>You have no workspace audits yet.</p>{% endif %}
+    <ul>{% for audit in audits %}<li><a href="/reviewer/workspace/audits/{{ audit.id }}">{{ audit.created_at[:10] }} · {{ audit.document_ref }}</a> · {{ audit.version }}</li>{% endfor %}</ul>
+    <p><a href="/reviewer/workspace/audits">All audit history</a></p>
+  </section>
+
+{% elif view == 'history' %}
+  <h1>Audit history</h1>
+  {% if not audits %}<p>You have no workspace audits yet.</p>{% endif %}
+  <ul>{% for audit in audits %}<li><a href="/reviewer/workspace/audits/{{ audit.id }}">{{ audit.created_at[:10] }} · {{ audit.document_ref }}</a> · {{ audit.version }}</li>{% endfor %}</ul>
+
+{% elif view == 'document' %}
+  <h1>{{ saved.name }}</h1>
+  <p>Document reference {{ saved.id }} · Saved {{ saved.created_at[:10] }}</p>
+  <p><a href="/reviewer/workspace/documents/{{ saved.id }}/download">Download saved PDF</a> · <a href="/reviewer/workspace/feedback?document={{ saved.id }}">View document feedback</a></p>
+  <form action="/reviewer/workspace/documents/{{ saved.id }}/rerun" method="post">
+    <input type="hidden" name="csrf_token" value="{{ reviewer.csrf_token }}">
+    <button type="submit">Rerun with current version</button>
+  </form>
+  <section class="card">
+    <h2>Audit results</h2>
+    <ol>
+    {% for audit in audits %}
+      <li><a href="/reviewer/workspace/audits/{{ audit.id }}">{{ audit.created_at }}</a> · {{ audit.version }}
+      {% if not loop.first %} · <a href="/reviewer/workspace/audits/{{ audits[0].id }}?compare={{ audit.id }}">Compare with latest</a>{% endif %}</li>
+    {% endfor %}
+    </ol>
+  </section>
+  <section class="card">
+    <h2>Delete document</h2>
+    <p>Delete the saved PDF, its filename, and detailed audit results from this workspace. Audit metadata and feedback, including its supporting materials, remain in your history. Existing backups expire on their configured schedule.</p>
+    <form action="/reviewer/workspace/documents/{{ saved.id }}/delete" method="post">
+      <input type="hidden" name="csrf_token" value="{{ reviewer.csrf_token }}">
+      <label><input type="checkbox" name="confirm" value="yes" required> Delete this PDF and its detailed audit history.</label>
+      <button type="submit" class="btn-secondary">Delete saved document</button>
+    </form>
+  </section>
+
+{% elif view == 'audit' %}
+  <h1>Audit results</h1>
+  <p>{% if audit.document_id %}<a href="/reviewer/workspace/documents/{{ audit.document_id }}">{{ audit.name }}</a> · {% endif %}{{ audit.document_ref }}</p>
+  <p>{{ audit.created_at }} · {{ audit.version }}</p>
+  {% if not audit.document_id %}<p>This audit has only a metadata history. Detailed findings from an unsaved PDF are available on the initial results screen.</p>{% endif %}
+  {% if audit.failed_checks %}<p class="alert-info">{{ audit.failed_checks }} checks could not run. Review this coverage difference when comparing results.</p>{% endif %}
+  {% if previous %}
+  <section class="card">
+    <h2>Comparison with previous audit</h2>
+    <p>Previous run {{ previous.created_at }} · {{ previous.version }} · Checks that could not run {{ previous.failed_checks }}.</p>
+    {% if changes %}<ul>{% for change in changes %}<li>{{ change.change }} {{ change.count }} · {{ change.rule_id }}{% if change.page %} · PDF page {{ change.page }}{% endif %} · {{ change.message or change.issue }}</li>{% endfor %}</ul>
+    {% else %}<p>The two audits reported the same findings.</p>{% endif %}
+  </section>
+  {% endif %}
+  <p><a href="/reviewer/workspace/feedback?document={{ audit.document_ref }}">View document feedback</a></p>
+  {% if not findings %}<p>The audit reported no warnings or failures.</p>{% endif %}
+  {% for finding in findings %}
+  <article class="card">
+    <h2>{{ finding.rule_id }}{% if rules.get(finding.rule_id) %} · {{ rules[finding.rule_id] }}{% endif %}</h2>
+    <p>{{ finding.severity|title }}{% if finding.page %} · PDF page {{ finding.page }}{% endif %} · {{ finding.issue|replace('_',' ') }}</p>
+    {% if finding.message %}<p>{{ finding.message }}</p>{% endif %}
+    {% if finding.advice %}<p>{{ finding.advice }}</p>{% endif %}
+    <details>
+      <summary>Give feedback on this finding</summary>
+      <form action="/reviewer/workspace/audits/{{ audit.id }}/findings/{{ loop.index0 }}/feedback" method="post">
+        <input type="hidden" name="csrf_token" value="{{ reviewer.csrf_token }}">
+        <label>Classification <select name="classification" required><option value="">Select one</option>{% for value, label in classes.items() %}<option value="{{ value }}">{{ label }}</option>{% endfor %}</select></label>
+        <label>Your feedback <textarea name="comment" maxlength="4000"></textarea></label>
+        <p>Your submitted feedback is kept in My Feedback and visible to administrators. Use formatting details you are authorized to share.</p>
+        <button type="submit">Submit finding feedback</button>
+      </form>
+    </details>
+  </article>
+  {% endfor %}
+
+{% elif view == 'feedback' %}
+  <h1>{{ "Manage feedback" if managed else "My Feedback" }}</h1>
+  {% if managed %}
+  <details class="card">
+    <summary>Reviewer accounts</summary>
+    <ul>{% for account in accounts %}<li><a href="{{ path }}?reviewer={{ account.username|urlencode }}">{{ account.display_name or account.username }}</a> · {{ account.username }} · {{ "Active" if account.active else "Disabled" }}</li>{% endfor %}</ul>
+  </details>
+  <p><a href="{{ export_url }}">Export progress report (JSON)</a></p>
+  {% else %}<p><a href="/reviewer/general-feedback">Submit general feedback</a></p>{% endif %}
+  <form class="card fields" method="get" action="{{ path }}">
+    {% if managed %}<label>Reviewer <select name="reviewer"><option value="">All</option>{% for account in accounts %}<option value="{{ account.username }}"{% if filters.reviewer == account.username %} selected{% endif %}>{{ account.display_name or account.username }}</option>{% endfor %}</select></label>{% endif %}
+    <label>Search <input name="q" value="{{ filters.q }}" maxlength="240"></label>
+    <label>Document reference <input name="document" value="{{ filters.document }}" maxlength="100"></label>
+    <label>Rule ID <input name="rule" value="{{ filters.rule }}" maxlength="50"></label>
+    <label>From date <input name="from" type="date" value="{{ filters['from'] }}"></label>
+    <label>Through date <input name="to" type="date" value="{{ filters.to }}"></label>
+    <label>Feedback type <select name="type"><option value="">All</option>{% for value, label in [('finding','Finding-specific'),('general','General')] %}<option value="{{ value }}"{% if filters.type == value %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
+    <label>Resolution status <select name="status"><option value="">All</option>{% for value, label in statuses.items() %}<option value="{{ value }}"{% if filters.status == value %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
+    <label>Sort by <select name="sort">{% for value, label in [('','Newest submission'),('oldest','Oldest submission'),('updated','Last update'),('rule','Rule'),('document','Document'),('type','Feedback type'),('status','Resolution status')] %}<option value="{{ value }}"{% if filters.sort == value %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
+    {% if managed %}<label><input type="checkbox" name="unresolved" value="1"{% if filters.unresolved == '1' %} checked{% endif %}> Unresolved only</label>{% endif %}
+    <div><button type="submit">Apply filters</button></div>
+  </form>
+  {% if not items %}<p>No feedback matches these filters.</p>{% endif %}
+  {% for item in items %}
+  <article class="card">
+    <h2><a href="{{ path }}/{{ item.item_key }}">{{ item.rule_id or "General feedback" }} · {{ item.item_key }}</a></h2>
+    <p>{{ statuses[item.status] }} · {{ item.submitted_at[:10] if item.submitted_at else "Submission date unavailable" }} · {{ sources[item.source_type] if item.item_key.startswith('imported-') else "Website submission" }}{% if managed %} · {{ item.username or "Unattributed" }}{% endif %}</p>
+    {% if item.document_ref %}<p>Document {{ item.document_name if (item.document_name and not managed) else item.document_ref }}</p>{% endif %}
+    {% if item.comment %}<p class="message">{{ item.comment|truncate(300) }}</p>{% endif %}
+    {% if item.reconciliation %}<p>Requires reconciliation</p>{% endif %}
+  </article>
+  {% endfor %}
+  <nav aria-label="Feedback pages">{% if previous_url %}<a href="{{ previous_url }}">Previous page</a>{% endif %}{% if next_url %} <a href="{{ next_url }}">Next page</a>{% endif %}</nav>
+  {% if pending %}
+  <section class="card">
+    <h2>Historical records requiring reconciliation</h2>
+    <ul>{% for source in pending %}<li>{{ source.username }} · {{ sources[source.source_type] }} · {{ source.source_key }} · {{ source.reconciliation_reason }}</li>{% endfor %}</ul>
+  </section>
+  {% endif %}
+
+{% elif view == 'detail' %}
+  <p><a href="{{ path }}">{{ "Manage feedback" if managed else "My Feedback" }}</a></p>
+  <h1>{{ item.rule_id or "General feedback" }} · {{ item.item_key }}</h1>
+  <section class="card">
+    <h2>{{ "Historical feedback" if item.item_key.startswith('imported-') else "Original feedback" }}</h2>
+    <dl>
+      <dt>Submission date</dt><dd>{{ item.submitted_at or "Unavailable" }}</dd>
+      <dt>Source</dt><dd>{{ sources[item.source_type] if item.item_key.startswith('imported-') else "Website submission" }}</dd>
+      {% if managed %}<dt>Reviewer</dt><dd>{{ item.username or "Unattributed" }}</dd>{% endif %}
+      {% if item.document_ref %}<dt>Document</dt><dd>{% if item.document_id and not managed %}<a href="/reviewer/workspace/documents/{{ item.document_id }}">{{ item.document_name }}</a> · {% endif %}{{ item.document_ref }}</dd>{% endif %}
+      {% if item.rule_id %}<dt>Rule</dt><dd>{{ item.rule_id }}{% if rules.get(item.rule_id) %} · {{ rules[item.rule_id] }}{% endif %}</dd>{% endif %}
+      {% if item.pdf_page %}<dt>PDF page</dt><dd>{{ item.pdf_page }}</dd>{% endif %}
+      {% if item.finding %}<dt>Auditor finding</dt><dd>{{ item.finding }}</dd>{% endif %}
+      {% if item.kind == 'finding' %}<dt>Classification</dt><dd>{{ classes.get(item.classification,"Unrecorded") }}</dd>{% endif %}
+    </dl>
+    {% if item.comment %}<p class="message">{{ item.comment }}</p>{% endif %}
+    {% for file in original_files %}<p><a href="{{ path }}/{{ item.item_key }}/files/{{ file.id }}">Download {{ file.name }}</a></p>{% endfor %}
+  </section>
+  <section class="card">
+    <h2>{{ statuses[item.status] }}</h2>
+    <p>Last updated {{ item.updated_at }}</p>
+    {% if item.reconciliation %}<p>Requires reconciliation. Source association or historical resolution evidence needs review.</p>{% endif %}
+    {% if item.request %}<h3>Action Required From You</h3><p class="message">{{ item.request }}</p>{% endif %}
+    {% if item.implementation %}<p>Implementation {{ item.implementation }}</p>{% endif %}
+    {% if item.deployment %}<p>Deployment {{ item.deployment }}</p>{% endif %}
+    {% if item.verification %}<p class="message">Verification · {{ item.verification }}</p>{% endif %}
+    {% if item.duplicate_of %}<p>Canonical feedback <a href="{{ path }}/{{ item.duplicate_of }}">{{ item.duplicate_of }}</a></p>{% endif %}
+    {% if source_links %}
+    <details><summary>Historical provenance</summary><ul>{% for source in source_links %}<li>{{ sources[source.source_type] }}{% if managed %} · {{ source.source_key }}{% if source.reconciliation_reason %} · {{ source.reconciliation_reason }}{% endif %}{% endif %}</li>{% endfor %}</ul></details>
+    {% endif %}
+    <h3>Responses and resolution history</h3>
+    {% if not events %}<p>No recorded responses yet.</p>{% endif %}
+    {% for event in events %}
+    <article class="card">
+      <h4>{{ "Private administrative note" if event.visibility == 'private' else ("Reviewer reply" if event.kind == 'reply' else "Developer response") }}</h4>
+      <p>{{ event.created_at }}{% if managed %} · {{ event.username }}{% endif %}</p>
+      {% if event.new_status %}<p>{{ statuses[event.old_status] }} → {{ statuses[event.new_status] }}</p>{% endif %}
+      {% if event.message %}<p class="message">{{ event.message }}</p>{% endif %}
+      {% if event.request %}<p class="message">Requested information · {{ event.request }}</p>{% endif %}
+      {% if event.implementation %}<p>Implementation {{ event.implementation }}</p>{% endif %}
+      {% if event.deployment %}<p>Deployment {{ event.deployment }}</p>{% endif %}
+      {% if event.verification %}<p class="message">Verification · {{ event.verification }}</p>{% endif %}
+      {% if managed and event.duplicate_of %}<p>Canonical feedback <a href="{{ path }}/{{ event.duplicate_of }}">{{ event.duplicate_of }}</a></p>{% endif %}
+      {% for file in attachments if file.event_seq == event.seq %}<p><a href="{{ path }}/{{ item.item_key }}/files/{{ file.id }}">Download {{ file.name }}</a></p>{% endfor %}
+    </article>
+    {% endfor %}
+  </section>
+  {% if managed %}
+  <section class="card">
+    <h2>Record a status update</h2>
+    <form method="post">
+      <input type="hidden" name="csrf_token" value="{{ token }}">
+      <input type="hidden" name="status_seq" value="{{ item.status_seq }}">
+      <label>New status <select name="status">{% for value, label in statuses.items() %}<option value="{{ value }}"{% if value == item.status %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
+      <label>Reviewer-visible explanation <textarea name="message" maxlength="2000" required></textarea></label>
+      <label>Information the reviewer should provide <textarea name="request" maxlength="1500">{{ item.request }}</textarea></label>
+      <label>Implementation version <input name="implementation" value="{{ item.implementation }}" maxlength="180"></label>
+      <label>Deployment version <input name="deployment" value="{{ item.deployment }}" maxlength="180"></label>
+      <label>Verification result and scope <textarea name="verification" maxlength="1500">{{ item.verification }}</textarea></label>
+      <label>Canonical feedback ID (duplicates) <input name="duplicate_of" value="{{ item.duplicate_of or '' }}" maxlength="80"></label>
+      <button type="submit" name="action" value="status">Record status update</button>
+    </form>
+  </section>
+  <section class="card">
+    <h2>Add a response or note</h2>
+    <form method="post">
+      <input type="hidden" name="csrf_token" value="{{ token }}">
+      <label>Response or note <textarea name="message" maxlength="4000" required></textarea></label>
+      <button type="submit" name="action" value="response">Send to reviewer</button>
+      <button type="submit" name="action" value="private" class="btn-secondary">Save private note</button>
+    </form>
+  </section>
+  {% else %}
+  <section class="card" id="reply">
+    <h2>Reply to this feedback item</h2>
+    <form method="post" action="{{ path }}/{{ item.item_key }}/reply" enctype="multipart/form-data">
+      <input type="hidden" name="csrf_token" value="{{ token }}">
+      <input type="hidden" name="status_seq" value="{{ item.status_seq }}">
+      <label>Your reply <textarea name="message" maxlength="4000"></textarea></label>
+      <label>Supporting files (optional) <input type="file" name="attachment" multiple accept=".png,.jpg,.jpeg,.pdf,.docx"></label>
+      <p>Choose up to three PNG, JPEG, PDF, or DOCX files, each up to 4 MiB. Select materials you have permission to share. Administrators can download files you submit with your feedback.</p>
+      <label><input type="checkbox" name="retain_attachments" value="yes"> I authorize retention of the selected files with this feedback.</label>
+      <button type="submit">Submit reply</button>
+    </form>
+  </section>
+  {% endif %}
+{% endif %}
+</div>
+{% endblock %}
