@@ -51,7 +51,7 @@ def _list_doc(heading: str, titles: list[str], prefix: str) -> PdfDocument:
 
 _TITLE_CASE = [
     "Performance of the Baseline Model on Benchmark Data",
-    "Summary of Results Across All Experimental Settings",
+    "Summary of Results across All Experimental Settings",
     "Overview of the Proposed Evaluation Pipeline",
 ]
 # One lowercase field-convention identifier, like the Muyeed p16 pattern Ester
@@ -462,3 +462,14 @@ def test_r024d_wrapped_table_entry_also_reports_once_with_distinct_code() -> Non
         if f.rule_id == "P024"
     ]
     assert [f.details["issue_type"] for f in findings] == ["list_of_tables_title_case"]
+
+
+def test_lot_reports_uppercase_internal_preposition_and_the_replacement() -> None:
+    titles = ["Measurements across Test Sets", "Summary of Results Across Test Sets",
+              "Tests in Light of the Calibration"]
+    findings = _p024(_list_doc("LIST OF TABLES", titles, "Table"))
+    assert len(findings) == 2
+    assert findings[0].details["flagged_word"] == "Across"
+    assert findings[0].details["corrected_word"] == "across"
+    assert "lowercased" in findings[0].message
+    assert findings[1].details["flagged_word"] == "Light"

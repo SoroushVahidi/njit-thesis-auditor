@@ -56,6 +56,11 @@ from njit_auditor.rules.pdf_page_numbers import PAGE_NUM_RE, TOP_BOTTOM_ZONE_RAT
 from njit_auditor.rules.pdf_references_citations_structural import (
     references_section_page_numbers,
 )
+from njit_auditor.rules.pdf_table_regions import (
+    TABLE_RULE_TOP_GAP_PT,
+    line_in_table,
+    table_regions,
+)
 
 # Import from utils instead of pdf_headings to break circular dependency
 from njit_auditor.utils.pdf_structural_headings import (
@@ -203,6 +208,7 @@ def _table_band_ranges(
     font_size: float,
     *,
     row_pitch_ratio: float = _TABLE_ROW_PITCH_RATIO,
+    structural_regions: tuple[BBox, ...] = (),
 ) -> list[tuple[float, float]]:
     """Return vertical (y0, y1) bands covering table captions and their rows.
 
@@ -218,6 +224,12 @@ def _table_band_ranges(
     ordered = sorted(all_lines, key=lambda ln: (ln.bbox.y0, ln.bbox.x0))
     bands: list[tuple[float, float]] = []
     for caption_bbox in caption_bboxes:
+        if any(
+            0 <= region.y0 - caption_bbox.y1 <= TABLE_RULE_TOP_GAP_PT
+            and region.x0 < caption_bbox.x1 and region.x1 > caption_bbox.x0
+            for region in structural_regions
+        ):
+            continue
         band_bottom = caption_bbox.y1
         prev_top = caption_bbox.y1
         for line in ordered:
@@ -396,10 +408,12 @@ def check_pdf_body_spacing(pdf_doc: PdfDocument) -> list[AuditFinding]:
             all_lines.extend(block.lines)
 
         page_font_size = _estimate_font_size(all_lines) if all_lines else FALLBACK_FONT_SIZE_PT
+        regions = table_regions(page)
         table_bands = _table_band_ranges(
             table_caption_bboxes.get(page.page_number, []),
             all_lines,
             page_font_size,
+            structural_regions=tuple(regions),
         )
         figure_bands = _figure_caption_band_ranges(all_lines, page_font_size)
         bullet_bands = _bullet_block_band_ranges(all_lines, page_font_size)
@@ -408,6 +422,7 @@ def check_pdf_body_spacing(pdf_doc: PdfDocument) -> list[AuditFinding]:
             line
             for line in all_lines
             if _is_body_text_line(line, page.height)
+            and not line_in_table(line, regions)
             and not _line_in_bands(line, table_bands)
             and not _line_in_bands(line, figure_bands)
             and not _line_in_bands(line, bullet_bands)

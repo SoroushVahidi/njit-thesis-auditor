@@ -30,6 +30,7 @@ from njit_auditor.highlight_targeting import (
     word_bbox_in_line,
 )
 from njit_auditor.models import AuditFinding, Severity
+from njit_auditor.njit_title_case_words import MULTIWORD_PREPOSITIONS, NJIT_MINOR_WORDS
 from njit_auditor.pdf_layout import join_content_span_texts
 from njit_auditor.pdf_models import BBox, PdfDocument, PdfPage, PdfTextLine, format_bbox_detail
 from njit_auditor.rules.pdf_body_spacing import _line_in_bands, _table_band_ranges
@@ -40,6 +41,7 @@ from njit_auditor.rules.pdf_captions import (
 )
 from njit_auditor.rules.pdf_headings import normalize_heading_text
 from njit_auditor.rules.pdf_page_numbers import PAGE_NUM_RE
+from njit_auditor.rules.pdf_table_regions import line_in_table, table_regions
 
 # NJIT/Esther title-case minor words: articles, conjunctions, and prepositions.
 # Source: Titles Examples Level 1–5 and Thesis Formatting Guidelines — "Each word
@@ -160,10 +162,10 @@ _SEP_LEAD_IN_RE = re.compile(r"[\s\"'“‘(\[]*")
 # ("Clari", "cation") and "Baﬄe" as ("Ba", "e").
 _PDF_LIGATURES = "ﬀﬁﬂﬃﬄ"
 _LETTER_CLASS = f"A-Za-z{_PDF_LIGATURES}"
-_LETTER_RUN = f"[{_LETTER_CLASS}'À-ɏ]*"
+_LETTER_RUN = f"[{_LETTER_CLASS}'’À-ɏ]*"
 # Word token: letter-started run, optionally joined by single hyphens.
 _WORD_RE = re.compile(
-    rf"[{_LETTER_CLASS}]{_LETTER_RUN}(?:-[{_LETTER_CLASS}]{_LETTER_RUN})*"
+    rf"[{_LETTER_CLASS}]{_LETTER_RUN}(?:[-‐‑‒][{_LETTER_CLASS}]{_LETTER_RUN})*"
 )
 
 # A bold line that is *only* a Level 3+ section number (e.g. "3.4.3"), on its own
@@ -450,11 +452,54 @@ def _corrected_preview(
     return corrected[:preview_len]
 
 
+_MINOR_PHRASE_RE = re.compile(
+    r"(?<![\w\-‐‑‒])(?:"
+    + "|".join(
+        r"\s+".join(phrase.split())
+        for phrase in sorted(MULTIWORD_PREPOSITIONS, key=lambda value: (-len(value), value))
+    )
+    + r")(?![\w\-‐‑‒])",
+    re.IGNORECASE,
+)
+
+
+def check_njit_title_case_phrase(
+    text: str, *, protected_words: frozenset[str] = frozenset(),
+) -> list[dict[str, str]]:
+    """Check a confirmed level-two heading or table title from PDF or TeX."""
+    return check_apa_title_case_phrase(
+        text,
+        skip_hyphenated_fragments=True,
+        preserve_initial_lowercase_terms=True,
+        enforce_njit_minor_words=True,
+        protected_words=protected_words,
+    )
+
+
+def lowercase_njit_title_minor_words(text: str) -> str:
+    """Return a case-only correction for a plain-text NJIT title."""
+    issues = [
+        issue for issue in check_njit_title_case_phrase(text)
+        if issue["reason"] == "minor_word_requires_lowercase"
+    ]
+    words = _words_with_sep_info(text)
+    for issue in reversed(issues):
+        _, _, start, end = words[int(issue["position"])]
+        text = text[:start] + issue["expected"] + text[end:]
+    return text
+
+
+def title_case_issue_instruction(issue: dict[str, str]) -> str:
+    return "lowercased" if issue["reason"] == "minor_word_requires_lowercase" else "capitalized"
+
+
 def check_apa_title_case_phrase(
     text: str,
     *,
     skip_hyphenated_fragments: bool = False,
     preserve_initial_lowercase_terms: bool = False,
+    enforce_njit_minor_words: bool = False,
+    protected_words: frozenset[str] = frozenset(),
 ) -> list[dict[str, str]]:
     """
     Check NJIT/APA title case for a phrase.
@@ -468,17 +513,24 @@ def check_apa_title_case_phrase(
     drops a non-Latin prefix from a scientific term. Only flags clear
     under-capitalization. With preserve_initial_lowercase_terms enabled,
     words with a lowercase initial and an internal capital are left intact.
-    Does not flag over-capitalization (e.g. 'The' in the middle).
+    NJIT mode also checks internal capitalization of supplied minor words and phrases.
     """
     words_with_info = _words_with_sep_info(text)
     if len(words_with_info) < MIN_WORDS_FOR_TITLE_CHECK:
         return []
 
     abbrev_spans = _dotted_abbrev_spans(text)
+    minor_phrases = list(_MINOR_PHRASE_RE.finditer(text)) if enforce_njit_minor_words else []
     issues: list[dict[str, str]] = []
 
+    # Appendix section numbers contribute a letter token. That label is
+    # neither part of the title nor the word receiving the first-word rule.
+    appendix_number = enforce_njit_minor_words and re.match(r"^[A-Z]\.\d+\s", text)
+    first_word_index = 1 if appendix_number else 0
     for idx, (word, after_sep, start, end) in enumerate(words_with_info):
-        is_first = idx == 0
+        if idx < first_word_index:
+            continue
+        is_first = idx == first_word_index
 
         # Skip math/digit/equation tokens.
         if _should_skip_word(word):
@@ -488,7 +540,7 @@ def check_apa_title_case_phrase(
         # scientific name) may be omitted by the word tokenizer, leaving only
         # the suffix as an apparent standalone English word. This opt-in is
         # used by P024's List of Tables path; P020 keeps its existing behavior.
-        if skip_hyphenated_fragments and _has_recent_hyphen_before(text, start):
+        if skip_hyphenated_fragments and not after_sep and _has_recent_hyphen_before(text, start):
             continue
 
         # Skip letter fragments glued to digits (10k / 5k / 1k).
@@ -510,15 +562,38 @@ def check_apa_title_case_phrase(
             continue
 
         # Hyphenated words: conservative — skip entirely.
-        if "-" in word:
+        if any(char in "-‐‑‒" for char in word):
             continue
 
         # NJIT/Esther: capitalize the first word, words after subtitle separators,
         # and major words. Articles/prepositions/conjunctions stay lowercase even
         # when they happen to be the final token (no APA-style last-word override).
-        should_be_capitalized = (
-            is_first or after_sep or not is_minor_word(word.lower())
-        )
+        folded_word = unicodedata.normalize("NFKC", word).casefold()
+        is_minor = (
+            folded_word in NJIT_MINOR_WORDS
+            or any(match.start() <= start and end <= match.end() for match in minor_phrases)
+        ) if enforce_njit_minor_words else is_minor_word(word)
+        should_be_capitalized = is_first or after_sep or not is_minor
+
+        if (
+            enforce_njit_minor_words and not should_be_capitalized and word.istitle()
+            and folded_word not in protected_words
+        ):
+            # A preceding determiner makes these readings nominal or adjectival
+            # (e.g. "the Following Steps" or "the Inside"), not prepositional.
+            if folded_word in {"following", "inside", "next", "outside", "opposite"} and (
+                text[words_with_info[idx - 1][2]:start].strip().casefold()
+                in {"a", "an", "the", "this", "that", "these", "those"}
+            ):
+                continue
+            issues.append({
+                "word": word,
+                "position": str(idx),
+                "reason": "minor_word_requires_lowercase",
+                "confidence": "medium",
+                "expected": word.lower(),
+            })
+            continue
 
         if should_be_capitalized and word[0].islower():
             # A product name or technical term can have a required lowercase
@@ -743,10 +818,12 @@ def detect_pdf_title_like_lines(pdf_document: PdfDocument) -> list[TitleLikeLine
         if _is_template_frontmatter_page(page):
             continue  # Title/Approval Page boilerplate — not subject to generic P020
         all_lines = [line for block in page.text_blocks for line in block.lines]
+        regions = table_regions(page)
         table_bands = _table_band_ranges(
             table_caption_bboxes_by_page.get(page.page_number, []),
             all_lines,
             body_size,
+            structural_regions=tuple(regions),
         )
         prev_numbered_heading_level: int | None = None
         numbered_heading_block_y1: float | None = None
@@ -800,7 +877,7 @@ def detect_pdf_title_like_lines(pdf_document: PdfDocument) -> list[TitleLikeLine
                     prev_numbered_heading_level = None
                     numbered_heading_block_y1 = None
                     continue
-                if _line_in_bands(line, table_bands):
+                if line_in_table(line, regions) or _line_in_bands(line, table_bands):
                     prev_numbered_heading_level = None
                     numbered_heading_block_y1 = None
                     continue
@@ -906,14 +983,14 @@ def check_pdf_title_capitalization(pdf_document: PdfDocument) -> list[AuditFindi
                 join_content_span_texts(title_line.source_line.spans)
             )
             if rebuilt and rebuilt != check_text:
-                glued_issues = check_apa_title_case_phrase(check_text)
-                rebuilt_issues = check_apa_title_case_phrase(rebuilt)
+                glued_issues = check_njit_title_case_phrase(check_text)
+                rebuilt_issues = check_njit_title_case_phrase(rebuilt)
                 if glued_issues and not rebuilt_issues:
                     continue
                 if glued_issues and rebuilt_issues:
                     check_text = rebuilt
                     line_preview = rebuilt[:MAX_PREVIEW_LEN]
-        issues = check_apa_title_case_phrase(check_text)
+        issues = check_njit_title_case_phrase(check_text)
         if not issues:
             continue
 
@@ -970,7 +1047,8 @@ def check_pdf_title_capitalization(pdf_document: PdfDocument) -> list[AuditFindi
                 page=title_line.page_number,
                 message=(
                     f"Possible title capitalization issue in title-like text: "
-                    f"'{first_issue['word']}' may need to be capitalized "
+                    f"'{first_issue['word']}' may need to be "
+                    f"{title_case_issue_instruction(first_issue)} "
                     f"({first_issue['reason']})."
                 ),
                 details=details,

@@ -51,6 +51,7 @@ from njit_auditor.rules.pdf_indentation import (
     _paragraph_starts_with_run_in_heading,
     group_lines_into_paragraphs,
 )
+from njit_auditor.rules.pdf_table_regions import line_in_table, table_regions
 
 MAX_PREVIEW_LEN = 80
 
@@ -142,6 +143,7 @@ def check_pdf_unnumbered_bold_heading(pdf_document: PdfDocument) -> list[AuditFi
         paragraphs = group_lines_into_paragraphs(page)
         if not paragraphs:
             continue
+        regions = table_regions(page)
         page_lines = [line for block in page.text_blocks for line in block.lines]
 
         for paragraph in paragraphs:
@@ -151,6 +153,8 @@ def check_pdf_unnumbered_bold_heading(pdf_document: PdfDocument) -> list[AuditFi
                 continue
 
             candidate_line = paragraph[0]
+            if line_in_table(candidate_line, regions):
+                continue
             if not _starts_with_bold_text(candidate_line):
                 continue
             candidate_text = " ".join(candidate_line.text.strip().split())

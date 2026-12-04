@@ -54,6 +54,7 @@ from njit_auditor.rules.pdf_margins import (
     TOP_MARGIN_PT,
 )
 from njit_auditor.rules.pdf_page_numbers import PAGE_NUM_RE
+from njit_auditor.rules.pdf_table_regions import TABLE_RULE_TOP_GAP_PT, aligned_table_rules
 
 CENTER_TOLERANCE_PT = 18.0  # Portrait tolerance - strict for genuine centering
 
@@ -78,8 +79,6 @@ FLOAT_NUMBER_RE = re.compile(
 
 CHAPTER_HEADING_RE = re.compile(r"^CHAPTER\s+", re.IGNORECASE)
 MAX_CLUSTER_LINE_GAP_PT = 24.0
-TABLE_RULE_EDGE_TOLERANCE_PT = 3.0
-TABLE_RULE_TOP_GAP_PT = 30.0
 TABLE_RULE_MIN_OVERLAP_FRACTION = 0.70
 
 
@@ -304,11 +303,12 @@ def _candidate_body_blocks(
 
 
 def _candidate_graphic_blocks(
-    page: PdfPage, frame: PdfReadingFrame, caption_bbox: BBox
+    page: PdfPage, frame: PdfReadingFrame, caption_bbox: BBox,
+    *, graphics: list[PdfGraphicBlock] | None = None,
 ) -> tuple[list[PdfGraphicBlock], list[PdfGraphicBlock]]:
     above: list[PdfGraphicBlock] = []
     below: list[PdfGraphicBlock] = []
-    for graphic in page.graphic_blocks:
+    for graphic in graphics if graphics is not None else page.graphic_blocks:
         if not _graphic_has_body_signal(frame, graphic):
             continue
         gap_above = caption_bbox.y0 - graphic.bbox.y1
@@ -356,23 +356,8 @@ def _complete_ruled_table_body_bbox(
             continue
         candidates.append(rule)
 
-    groups: list[list[BBox]] = []
-    for rule in sorted(candidates, key=lambda item: (item.x0, item.x1, item.y0)):
-        matching = next(
-            (
-                group for group in groups
-                if abs(group[0].x0 - rule.x0) <= TABLE_RULE_EDGE_TOLERANCE_PT
-                and abs(group[0].x1 - rule.x1) <= TABLE_RULE_EDGE_TOLERANCE_PT
-            ),
-            None,
-        )
-        if matching is None:
-            groups.append([rule])
-        else:
-            matching.append(rule)
-
     qualifying = []
-    for group in groups:
+    for group in aligned_table_rules(candidates):
         if len(group) < 2:
             continue
         first = min(group, key=lambda rule: rule.y0)
@@ -577,6 +562,12 @@ def check_pdf_figure_table_layout(pdf_document: PdfDocument) -> list[AuditFindin
         graphic_above, graphic_below = _candidate_graphic_blocks(
             page, reading_frame, caption_bbox
         )
+        if not graphic_above and not graphic_below:
+            vector_above, vector_below = _candidate_graphic_blocks(
+                page, reading_frame, caption_bbox, graphics=page.vector_graphics
+            )
+            if len(vector_above) + len(vector_below) == 1:
+                graphic_above, graphic_below = vector_above, vector_below
         primary_graphic = _select_graphic_cluster(reading_frame, graphic_above)
         primary = _select_body_cluster(above)
         wrong_side_graphic = _select_graphic_cluster(reading_frame, graphic_below)

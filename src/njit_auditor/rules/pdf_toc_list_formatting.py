@@ -38,10 +38,11 @@ from njit_auditor.rules.pdf_heading_levels import (
 )
 from njit_auditor.rules.pdf_title_capitalization import (
     MINOR_WORDS,
-    check_apa_title_case_phrase,
+    check_njit_title_case_phrase,
     is_minor_word,
     looks_like_acronym,
     normalize_title_text,
+    title_case_issue_instruction,
     tokenize_title_words,
 )
 from njit_auditor.rules.pdf_toc_alignment import (
@@ -309,10 +310,8 @@ def _check_toc_page(
             # The shared title tokenizer accepts straight apostrophes. PDF
             # text often uses a curly possessive apostrophe; normalize it
             # here so the trailing "s" is not treated as a separate word.
-            issues = check_apa_title_case_phrase(
-                entry_text.replace("\u2019", "'"),
-                preserve_initial_lowercase_terms=True,
-            )
+            heading = _LEVEL2_NUM_RE.sub("", entry_text, count=1)
+            issues = check_njit_title_case_phrase(heading, protected_words=proper_nouns)
             if issues:
                 first = issues[0]
                 findings.append(
@@ -322,7 +321,8 @@ def _check_toc_page(
                         page=context.page.page_number,
                         message=(
                             f"TOC Level 2 entry may have title-case issue: "
-                            f"'{first['word']}' may need to be capitalized "
+                            f"'{first['word']}' may need to be "
+                            f"{title_case_issue_instruction(first)} "
                             f"({first['reason']})."
                         ),
                         details={
@@ -334,6 +334,8 @@ def _check_toc_page(
                             "line_preview": entry.cleaned_text[:LINE_PREVIEW_MAX],
                             "bbox": format_bbox_detail(entry.line.bbox),
                             "expected_or_reason": first["reason"],
+                            "flagged_word": first["word"],
+                            "corrected_word": first["expected"],
                             "confidence": first["confidence"],
                             "source_q_rule_id": "Q050",
                             "suggested_fix": "Use Title Case for this Level 2 TOC entry.",
@@ -393,7 +395,8 @@ _LIST_TITLE_CASE_SPECS: dict[str, tuple[str, str, str]] = {
 # A list entry begins with its number ("3.2", "3.2Title" when the extractor
 # glues the spans) or a "Table"/"Figure" label.
 _LIST_ENTRY_NUMBER_RE = re.compile(
-    r"^\s*(?:(?:table|fig(?:ure)?\.?)\s*)?\d+(?:[.\-]\d+)*", re.IGNORECASE
+    r"^\s*(?:(?:table|fig(?:ure)?\.?)\s*)?(?:[A-Z][.\-])?\d+(?:[.\-]\d+)*",
+    re.IGNORECASE,
 )
 
 
@@ -481,17 +484,15 @@ def _check_list_case_page(
             continue
         if len(tokenize_title_words(entry_text)) < MIN_ENTRY_WORDS:
             continue
-        issues = []
-        # Judge scientific-nomenclature reliability on the entry's first
-        # row, as before grouping: long wrapped panel descriptions add enough
-        # nomenclature signals to hide a title that is plainly not title case.
-        if not _lot_title_case_is_unreliable(head_text):
-            issues = check_apa_title_case_phrase(
-                entry_text,
-                skip_hyphenated_fragments=True,
-                preserve_initial_lowercase_terms=True,
-            )
         is_figure = context.page_type == "list_of_figures"
+        issues: list[dict[str, str]] = []
+        if not is_figure:
+            title = _LIST_ENTRY_NUMBER_RE.sub("", entry_text, count=1).lstrip(" .):-")
+            issues = check_njit_title_case_phrase(title, protected_words=proper_nouns)
+            if _lot_title_case_is_unreliable(head_text):
+                # Nomenclature can look like uncapitalized prose. A positively
+                # identified, standalone minor word still provides case evidence.
+                issues = [i for i in issues if i["reason"] == "minor_word_requires_lowercase"]
         if is_figure:
             # Remove a numeric-only label too: it is not the first word of the
             # description. Numeric-only LoF labels are valid (Ester 2026-11-17).
@@ -517,6 +518,9 @@ def _check_list_case_page(
                 "confidence": first["confidence"],
                 "source_q_rule_id": q_rule_id,
             }
+            if not is_figure:
+                details["flagged_word"] = first["word"]
+                details["corrected_word"] = first["expected"]
             details["suggested_fix"] = (
                 "Use sentence case for this figure description; "
                 "preserve proper names, acronyms and notation."
@@ -533,7 +537,8 @@ def _check_list_case_page(
                         "List of Figures description appears to use Title Case; use sentence case."
                         if is_figure else
                         f"{list_label} entry may have title-case issue: "
-                        f"'{first['word']}' may need to be capitalized "
+                        f"'{first['word']}' may need to be "
+                            f"{title_case_issue_instruction(first)} "
                         f"({first['reason']})."
                     ),
                     details=details,
