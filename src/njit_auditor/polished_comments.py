@@ -164,6 +164,10 @@ _ISSUE_TEMPLATES: dict[tuple[str, str], str] = {
     ("P026", "possible_body_font_family_issue"): (
         "Body text on page {page} may use a font family outside the accepted NJIT options."
     ),
+    ("P026", "possible_table_font_size_issue"): (
+        "Text in a table cell on page {page} appears smaller than 10 pt. "
+        "Use at least 10 pt for ordinary cell text."
+    ),
     ("P026", "possible_body_font_size_issue"): (
         "Body text on page {page} may not use the expected font size. "
         "Compare body text size against NJIT requirements."
