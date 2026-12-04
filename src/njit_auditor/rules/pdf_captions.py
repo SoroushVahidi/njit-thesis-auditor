@@ -73,6 +73,8 @@ class CaptionLine:
         caption_body: str,
         context: str,
         bbox: BBox | None = None,
+        *,
+        title_bbox: BBox | None = None,
     ) -> None:
         self.page_number = page_number
         self.raw_text = raw_text
@@ -80,6 +82,7 @@ class CaptionLine:
         self.caption_body = caption_body
         self.context = context
         self.bbox = bbox
+        self.title_bbox = title_bbox if title_bbox is not None else bbox
 
 
 def normalize_caption_text(text: str) -> str:
@@ -288,7 +291,8 @@ def _group_caption_text(
     block_lines: list[PdfTextLine],
     index: int,
     first_body: str,
-) -> tuple[str, str]:
+) -> tuple[str, str, BBox]:
+    lines = [block_lines[index]]
     raw_parts = [normalize_caption_text(block_lines[index].text)]
     body_parts = [first_body]
     previous = block_lines[index]
@@ -298,10 +302,17 @@ def _group_caption_text(
             break
         raw_parts.append(clean)
         body_parts.append(clean)
+        lines.append(following)
         previous = following
     return (
         normalize_caption_text(" ".join(raw_parts)),
         normalize_caption_text(" ".join(body_parts)),
+        BBox(
+            x0=min(line.bbox.x0 for line in lines),
+            y0=min(line.bbox.y0 for line in lines),
+            x1=max(line.bbox.x1 for line in lines),
+            y1=max(line.bbox.y1 for line in lines),
+        ),
     )
 
 
@@ -367,7 +378,9 @@ def detect_caption_lines(pdf_document: PdfDocument) -> list[CaptionLine]:
                     continue
                 if _next_line_is_paragraph_continuation(body, page_lines, index):
                     continue
-                raw_text, caption_body = _group_caption_text(block_lines, block_index, body)
+                raw_text, caption_body, title_bbox = _group_caption_text(
+                    block_lines, block_index, body
+                )
                 label = match.group("label").lower()
                 caption_type = "table" if label == "table" else "figure"
                 candidates.append(
@@ -378,6 +391,7 @@ def detect_caption_lines(pdf_document: PdfDocument) -> list[CaptionLine]:
                         caption_body=caption_body,
                         context=context,
                         bbox=line.bbox,
+                        title_bbox=title_bbox,
                     )
                 )
 
@@ -387,7 +401,10 @@ def detect_caption_lines(pdf_document: PdfDocument) -> list[CaptionLine]:
 def check_pdf_captions(pdf_document: PdfDocument) -> list[AuditFinding]:
     """Emit conservative P017 caption punctuation, capitalization and spacing warnings."""
 
-    from njit_auditor.rules.pdf_title_capitalization import check_njit_title_case_phrase
+    from njit_auditor.rules.pdf_title_capitalization import (
+        check_njit_title_case_phrase,
+        title_case_diagnostic_details,
+    )
 
     findings: list[AuditFinding] = []
 
@@ -497,19 +514,29 @@ def check_pdf_captions(pdf_document: PdfDocument) -> list[AuditFinding]:
             )
 
         if caption.context == "body" and caption.caption_type == "table":
-            title_issues = [
-                issue for issue in check_njit_title_case_phrase(caption.caption_body)
-                if issue["reason"] == "minor_word_requires_lowercase"
+            all_issues = check_njit_title_case_phrase(caption.caption_body)
+            minor_issues = [
+                issue for issue in all_issues if issue["reason"] == "minor_word_requires_lowercase"
             ]
+            title_issues = all_issues if issue_type == "possible_title_case_issue" else minor_issues
             if title_issues:
-                first = title_issues[0]
+                first = (minor_issues or title_issues)[0]
+                diagnostic = title_case_diagnostic_details(
+                    caption.caption_body, title_issues, subject="table title",
+                    title_bbox=caption.title_bbox,
+                    complete=(
+                        title_issues == all_issues and end_is_resolved
+                        and (not end_lines or caption.caption_body.endswith(terminal_text))
+                    ),
+                )
                 finding = _caption_finding(
                     caption,
                     "possible_title_case_issue",
-                    first["confidence"],
-                    f"Table title may need '{first['word']}' lowercased.",
+                    first["confidence"] if minor_issues else confidence,
+                    "Table title capitalization. " + diagnostic["title_case_changes"],
                 )
                 finding.details.update(
+                    diagnostic,
                     flagged_word=first["word"],
                     corrected_word=first["expected"],
                     expected_or_reason=first["reason"],

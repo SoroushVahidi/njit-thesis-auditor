@@ -28,7 +28,7 @@ from statistics import median
 
 from njit_auditor.models import AuditFinding, Severity
 from njit_auditor.pdf_layout import join_content_span_texts
-from njit_auditor.pdf_models import PdfDocument, format_bbox_detail
+from njit_auditor.pdf_models import BBox, PdfDocument, format_bbox_detail
 from njit_auditor.rules.pdf_heading_levels import (
     _BODY_WORD_RE,
     _document_proper_nouns,
@@ -42,7 +42,7 @@ from njit_auditor.rules.pdf_title_capitalization import (
     is_minor_word,
     looks_like_acronym,
     normalize_title_text,
-    title_case_issue_instruction,
+    title_case_diagnostic_details,
     tokenize_title_words,
 )
 from njit_auditor.rules.pdf_toc_alignment import (
@@ -314,17 +314,17 @@ def _check_toc_page(
             issues = check_njit_title_case_phrase(heading, protected_words=proper_nouns)
             if issues:
                 first = issues[0]
+                diagnostic = title_case_diagnostic_details(
+                    heading, issues, subject="Level 2 table of contents entry",
+                    title_bbox=entry.line.bbox,
+                )
                 findings.append(
                     AuditFinding(
                         rule_id="P024",
                         severity=Severity.WARNING,
                         page=context.page.page_number,
-                        message=(
-                            f"TOC Level 2 entry may have title-case issue: "
-                            f"'{first['word']}' may need to be "
-                            f"{title_case_issue_instruction(first)} "
-                            f"({first['reason']})."
-                        ),
+                        message="TOC Level 2 entry capitalization. "
+                        + diagnostic["title_case_changes"],
                         details={
                             "page_number": str(context.page.page_number),
                             "page_type": "table_of_contents",
@@ -338,6 +338,7 @@ def _check_toc_page(
                             "corrected_word": first["expected"],
                             "confidence": first["confidence"],
                             "source_q_rule_id": "Q050",
+                            **diagnostic,
                             "suggested_fix": "Use Title Case for this Level 2 TOC entry.",
                         },
                     )
@@ -521,6 +522,17 @@ def _check_list_case_page(
             if not is_figure:
                 details["flagged_word"] = first["word"]
                 details["corrected_word"] = first["expected"]
+                boxes = [row.line.bbox for row in (entry, *continuations)]
+                details.update(title_case_diagnostic_details(
+                    title, issues, subject="List of Tables title",
+                    title_bbox=BBox(
+                        x0=min(box.x0 for box in boxes),
+                        y0=min(box.y0 for box in boxes),
+                        x1=max(box.x1 for box in boxes),
+                        y1=max(box.y1 for box in boxes),
+                    ),
+                    complete=not _lot_title_case_is_unreliable(head_text),
+                ))
             details["suggested_fix"] = (
                 "Use sentence case for this figure description; "
                 "preserve proper names, acronyms and notation."
@@ -536,10 +548,7 @@ def _check_list_case_page(
                     message=(
                         "List of Figures description appears to use Title Case; use sentence case."
                         if is_figure else
-                        f"{list_label} entry may have title-case issue: "
-                        f"'{first['word']}' may need to be "
-                            f"{title_case_issue_instruction(first)} "
-                        f"({first['reason']})."
+                        f"{list_label} title capitalization. " + details["title_case_changes"]
                     ),
                     details=details,
                 )

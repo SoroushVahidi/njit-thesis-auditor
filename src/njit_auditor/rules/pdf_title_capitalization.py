@@ -24,13 +24,13 @@ from njit_auditor.digital_commons_wrapper import (
     detect_digital_commons_wrapper_pages,
     without_wrapper_pages,
 )
-from njit_auditor.highlight_targeting import (
-    estimate_word_bbox_in_line_bbox,
-    format_optional_bbox_detail,
-    word_bbox_in_line,
-)
 from njit_auditor.models import AuditFinding, Severity
-from njit_auditor.njit_title_case_words import MULTIWORD_PREPOSITIONS, NJIT_MINOR_WORDS
+from njit_auditor.njit_title_case_words import (
+    ARTICLES,
+    CONJUNCTIONS,
+    MULTIWORD_PREPOSITIONS,
+    NJIT_MINOR_WORDS,
+)
 from njit_auditor.pdf_layout import join_content_span_texts
 from njit_auditor.pdf_models import BBox, PdfDocument, PdfPage, PdfTextLine, format_bbox_detail
 from njit_auditor.rules.pdf_body_spacing import _line_in_bands, _table_band_ranges
@@ -242,6 +242,8 @@ class TitleLikeLine:
     detection_reason: str = field(default="bold_heading")
     bbox: BBox | None = None
     source_line: PdfTextLine | None = None
+    wrapped_text: str = ""
+    wrapped_bbox: BBox | None = None
     # detection_reason values: "bold_heading" | "cmbx_bold_heading" | "font_size_heading_fallback"
 
 
@@ -347,9 +349,11 @@ def _words_with_sep_info(text: str) -> list[tuple[str, bool, int, int]]:
         separators = list(_SUBTITLE_SEP_RE.finditer(gap))
         if separators and _SEP_LEAD_IN_RE.fullmatch(gap[separators[-1].end() :]):
             after_sep = True
-        result.append((m.group(), after_sep, m.start(), m.end()))
+        word = m.group().rstrip("'’")
+        end = m.start() + len(word)
+        result.append((word, after_sep, m.start(), end))
         after_sep = False
-        last_end = m.end()
+        last_end = end
     return result
 
 
@@ -439,6 +443,10 @@ def _corrected_preview(
             return ""
         replacements.append((start, end, expected))
     corrected = check_text
+    if line_preview == check_text:
+        for start, end, expected in reversed(replacements):
+            corrected = corrected[:start] + expected + corrected[end:]
+        return corrected
     length_delta = 0
     for start, end, expected in sorted(replacements, reverse=True):
         length_delta += len(expected) - (end - start)
@@ -489,8 +497,49 @@ def lowercase_njit_title_minor_words(text: str) -> str:
     return text
 
 
-def title_case_issue_instruction(issue: dict[str, str]) -> str:
-    return "lowercased" if issue["reason"] == "minor_word_requires_lowercase" else "capitalized"
+def title_case_diagnostic_details(
+    text: str,
+    issues: list[dict[str, str]],
+    *,
+    subject: str,
+    title_bbox: BBox | None,
+    complete: bool = True,
+) -> dict[str, str]:
+    """Describe each occurrence and retain its exact offset for glyph matching."""
+    words = _words_with_sep_info(text)
+    changes: list[str] = []
+    ranges: list[str] = []
+    for issue in issues:
+        word, _, start, end = words[int(issue["position"])]
+        expected = issue["expected"]
+        category = issue.get("category")
+        changes.append(f'“{word}” → “{expected}”' + (f" ({category})" if category else ""))
+        ranges.append(f"{start},{end}")
+
+    details = {
+        "title_case_changes": " | ".join(changes),
+        "title_case_subject": subject,
+        "title_case_context": text if len(text) <= 480 else text[:477].rstrip() + "…",
+        "_title_case_ranges": " | ".join(ranges),
+        "_title_case_text": text,
+    }
+    if complete and len(text) <= 480:
+        details["title_case_corrected"] = _corrected_preview(text, text, issues)
+    if title_bbox is not None:
+        details["_title_case_bbox"] = format_bbox_detail(title_bbox)
+    return details
+
+
+def _minor_word_category(word: str, in_phrase: bool) -> str:
+    if in_phrase:
+        return "part of a preposition"
+    if word in ARTICLES or word == "an":
+        return "article"
+    if word in {"but", "for"}:
+        return "conjunction or preposition"
+    if word in CONJUNCTIONS:
+        return "conjunction"
+    return "preposition abbreviation" if word == "vs" else "preposition"
 
 
 def check_apa_title_case_phrase(
@@ -569,9 +618,11 @@ def check_apa_title_case_phrase(
         # and major words. Articles/prepositions/conjunctions stay lowercase even
         # when they happen to be the final token (no APA-style last-word override).
         folded_word = unicodedata.normalize("NFKC", word).casefold()
+        in_minor_phrase = any(
+            match.start() <= start and end <= match.end() for match in minor_phrases
+        )
         is_minor = (
-            folded_word in NJIT_MINOR_WORDS
-            or any(match.start() <= start and end <= match.end() for match in minor_phrases)
+            folded_word in NJIT_MINOR_WORDS or in_minor_phrase
         ) if enforce_njit_minor_words else is_minor_word(word)
         should_be_capitalized = is_first or after_sep or not is_minor
 
@@ -592,6 +643,7 @@ def check_apa_title_case_phrase(
                 "reason": "minor_word_requires_lowercase",
                 "confidence": "medium",
                 "expected": word.lower(),
+                "category": _minor_word_category(folded_word, in_minor_phrase),
             })
             continue
 
@@ -799,6 +851,8 @@ def detect_pdf_title_like_lines(pdf_document: PdfDocument) -> list[TitleLikeLine
     - Lines over 150 characters.
     - Page-number-like lines.
     """
+    from njit_auditor.rules.pdf_heading_levels import _gather_wrapped_heading
+
     wrapper_pages = detect_digital_commons_wrapper_pages(pdf_document)
     working_doc = without_wrapper_pages(pdf_document, wrapper_pages)
     results: list[TitleLikeLine] = []
@@ -828,7 +882,7 @@ def detect_pdf_title_like_lines(pdf_document: PdfDocument) -> list[TitleLikeLine
         prev_numbered_heading_level: int | None = None
         numbered_heading_block_y1: float | None = None
         for block in page.text_blocks:
-            for line in block.lines:
+            for line_index, line in enumerate(block.lines):
                 clean = normalize_numbered_heading_text(line.text)
                 if not clean:
                     prev_numbered_heading_level = None
@@ -938,6 +992,7 @@ def detect_pdf_title_like_lines(pdf_document: PdfDocument) -> list[TitleLikeLine
                     _is_same_line_level2_heading(clean)
                     or prev_numbered_heading_level == 2
                 ):
+                    wrapped, last_line = _gather_wrapped_heading(block.lines, line_index, clean)
                     results.append(
                         TitleLikeLine(
                             page_number=page.page_number,
@@ -947,6 +1002,13 @@ def detect_pdf_title_like_lines(pdf_document: PdfDocument) -> list[TitleLikeLine
                             detection_reason=detection_reason,
                             bbox=line.bbox,
                             source_line=line,
+                            wrapped_text=wrapped[len(clean):] if last_line is not line else "",
+                            wrapped_bbox=BBox(
+                                x0=min(line.bbox.x0, last_line.bbox.x0),
+                                y0=line.bbox.y0,
+                                x1=max(line.bbox.x1, last_line.bbox.x1),
+                                y1=last_line.bbox.y1,
+                            ) if last_line is not line else None,
                         )
                     )
 
@@ -960,7 +1022,7 @@ def check_pdf_title_capitalization(pdf_document: PdfDocument) -> list[AuditFindi
     """Emit conservative P020 warnings for title-case issues in title-like text.
 
     One finding per title-like line with at least one clear violation.
-    Reports the first (most significant) issue per line to avoid flooding.
+    Each finding names every flagged word in reading order.
 
     Based on NJIT guidelines: Level 2 headings use Title Case
     (each word capitalized except short articles, conjunctions, and prepositions).
@@ -1016,41 +1078,25 @@ def check_pdf_title_capitalization(pdf_document: PdfDocument) -> list[AuditFindi
             details["corrected_title_preview"] = corrected_preview
         if title_line.bbox is not None:
             details["bbox"] = format_bbox_detail(title_line.bbox)
-        token_bbox: BBox | None = None
-        if title_line.source_line is not None:
-            token_bbox = word_bbox_in_line(title_line.source_line, first_issue["word"])
-        if token_bbox is None and title_line.bbox is not None:
-            estimated = estimate_word_bbox_in_line_bbox(
-                (
-                    title_line.bbox.x0,
-                    title_line.bbox.y0,
-                    title_line.bbox.x1,
-                    title_line.bbox.y1,
-                ),
-                line_preview,
-                first_issue["word"],
-            )
-            if estimated is not None:
-                token_bbox = BBox(
-                    x0=estimated[0],
-                    y0=estimated[1],
-                    x1=estimated[2],
-                    y1=estimated[3],
-                )
-        token_detail = format_optional_bbox_detail(token_bbox)
-        if token_detail:
-            details["token_bbox"] = token_detail
+        diagnostic_text = check_text + title_line.wrapped_text
+        diagnostic_issues = check_njit_title_case_phrase(diagnostic_text) if (
+            title_line.wrapped_text
+        ) else issues
+        # Additional context can change the interpretation of the last word
+        # on the first physical line. Keep the existing finding evidence.
+        if not diagnostic_issues:
+            diagnostic_text, diagnostic_issues = check_text, issues
+        details.update(title_case_diagnostic_details(
+            diagnostic_text, diagnostic_issues, subject="Level 2 heading",
+            title_bbox=title_line.wrapped_bbox or title_line.bbox,
+            complete=not title_line.wrapped_text or diagnostic_text != check_text,
+        ))
         findings.append(
             AuditFinding(
                 rule_id="P020",
                 severity=Severity.WARNING,
                 page=title_line.page_number,
-                message=(
-                    f"Possible title capitalization issue in title-like text: "
-                    f"'{first_issue['word']}' may need to be "
-                    f"{title_case_issue_instruction(first_issue)} "
-                    f"({first_issue['reason']})."
-                ),
+                message="Level 2 heading capitalization. " + details["title_case_changes"],
                 details=details,
             )
         )

@@ -126,6 +126,7 @@ from njit_auditor.title_case_student_preview import (
     p027_sentence_case_likely_problem,
     p027_sentence_case_suggested_fix,
     sanitize_title_case_line_preview,
+    title_case_comment_and_fix,
 )
 from njit_auditor.toc_list_student_preview import (
     affected_entry_phrase,
@@ -914,6 +915,16 @@ def _finding_view_from_item(
         details=details,
         category=category,
     )
+    title_diagnostic = title_case_comment_and_fix(details)
+    if title_diagnostic is not None:
+        polished, suggested_fix = title_diagnostic
+    else:
+        suggested_fix = resolve_suggested_fix_for_display(
+            rule_id,
+            issue_type,
+            existing=str(details.get("suggested_fix", "")),
+            float_number=str(details.get("float_number", "")),
+        )
     return (
         FindingView(
             rule_id=rule_id,
@@ -924,12 +935,7 @@ def _finding_view_from_item(
             severity=severity,
             issue_type=issue_type,
             polished_comment=polished,
-            suggested_fix=resolve_suggested_fix_for_display(
-                rule_id,
-                issue_type,
-                existing=str(details.get("suggested_fix", "")),
-                float_number=str(details.get("float_number", "")),
-            ),
+            suggested_fix=suggested_fix,
             triage_tier=str(details.get("triage_tier", "")),
             confidence=confidence,
             confidence_level=confidence,
@@ -2190,6 +2196,8 @@ def _apply_title_case_presentation(
     if finding.rule_id != "P020" or finding.issue_type != "possible_title_capitalization_issue":
         return finding, True
     finding = replace(finding, issue_type_label=_title_case_issue_label(details))
+    if details.get("title_case_changes"):
+        return finding, True
     flagged_word = details.get("flagged_word", "").strip()
     corrected_word = details.get("corrected_word", "").strip()
     if not flagged_word or not corrected_word:

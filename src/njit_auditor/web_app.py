@@ -3267,7 +3267,7 @@ def _highlight_boxes_by_page(
             box if isinstance(box, HighlightBox) else HighlightBox.from_tuple(box)
             for box in parsed_boxes
         ]
-        if not boxes:
+        if not boxes and not details.get("title_case_changes"):
             bbox = _bbox_from_finding_entry(finding)
             if bbox is not None:
                 boxes = [HighlightBox.from_tuple(bbox)]

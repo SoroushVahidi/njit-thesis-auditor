@@ -230,6 +230,8 @@ def parse_highlight_bboxes_from_details(
     target_boxes = _parse_bbox_list(str(details.get("highlight_bboxes", "")).strip())
     if target_boxes:
         return target_boxes
+    if details.get("title_case_changes"):
+        return []
 
     boxes: list[tuple[float, float, float, float]] = []
     line_bbox = _parse_bbox_text(str(details.get("bbox", "")).strip())
