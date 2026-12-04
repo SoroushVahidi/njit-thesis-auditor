@@ -542,6 +542,8 @@ app = FastAPI(
     title="NJIT Thesis Auditor",
     docs_url=None,
     redoc_url=None,
+    # Keep native OpenTelemetry off for documents handled by this local-first app.
+    telemetry={"tracing": False, "metrics": False, "logs": False, "auto_configure": False},
     lifespan=_lifespan,
 )
 app.add_middleware(analytics_web.PageObserver)

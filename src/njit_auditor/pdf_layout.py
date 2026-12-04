@@ -26,7 +26,7 @@ from njit_auditor.pdf_models import (
 _MIN_SPAN_SPACE_GAP_PT = 1.0
 _MIN_GRAPHIC_WIDTH_PT = 12.0
 _MIN_GRAPHIC_HEIGHT_PT = 12.0
-_TABLE_CAPTION_HINT_RE = re.compile(r"(?im)^\s*Table\s+\d+(?:[.\-]\d+)*\b")
+_TABLE_CAPTION_HINT_RE = re.compile(r"(?im)^\s*Table\s+(?:[a-z][.\-])?\d+(?:[.\-]\d+)*\b")
 _MAX_HORIZONTAL_RULE_HEIGHT_PT = 2.0
 _MIN_HORIZONTAL_SEGMENT_WIDTH_PT = 8.0
 _MIN_COMPLETE_RULE_WIDTH_PT = 72.0
@@ -312,6 +312,42 @@ def _horizontal_rule_bboxes(
     return rules
 
 
+def _clipped_vector_graphics(page: fitz.Page) -> list[PdfGraphicBlock]:
+    """Recognize imported vector artwork with painted paths inside its form clip."""
+    if not page.get_xobjects():
+        return []
+
+    graphics: list[PdfGraphicBlock] = []
+    clip: fitz.Rect | None = None
+    ink: list[fitz.Rect] = []
+    for drawing in [*page.get_drawings(extended=True), {"level": 0}]:
+        if drawing["level"] == 0:
+            if clip is not None and len(ink) >= 2:
+                extent = fitz.Rect()
+                for rect in ink:
+                    extent.include_rect(rect)
+                if extent.width >= clip.width / 2 and extent.height >= clip.height / 2:
+                    graphics.append(PdfGraphicBlock(
+                        bbox=BBox(x0=clip.x0, y0=clip.y0, x1=clip.x1, y1=clip.y1),
+                        kind="vector",
+                    ))
+            clip = None
+            ink = []
+            if drawing.get("type") == "clip" and [i[0] for i in drawing["items"]] == ["re"]:
+                candidate = drawing["scissor"]
+                page_rect = page.rect * page.derotation_matrix
+                if (
+                    _MIN_GRAPHIC_WIDTH_PT <= candidate.width < 0.9 * page_rect.width
+                    and _MIN_GRAPHIC_HEIGHT_PT <= candidate.height < 0.9 * page_rect.height
+                ):
+                    clip = candidate
+        elif clip is not None and drawing["type"] in {"f", "s", "fs"}:
+            rect = drawing["rect"]
+            if clip.contains(rect) and _drawing_is_visible(drawing):
+                ink.append(rect)
+    return graphics
+
+
 def load_pdf_layout(pdf_path: str | bytes) -> PdfDocument:
     """Load a layout-aware PDF model for downstream auditing."""
 
@@ -371,6 +407,8 @@ def load_pdf_layout(pdf_path: str | bytes) -> PdfDocument:
                             kind="image",
                         )
                     )
+
+            page_model.vector_graphics = _clipped_vector_graphics(page)
 
             has_leaders = _page_has_leader_run(page_dict)
             measured_lines = set()

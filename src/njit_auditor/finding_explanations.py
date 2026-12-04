@@ -319,6 +319,10 @@ _EXPLANATION_TEMPLATES: dict[tuple[str, str], str] = {
         "Review the highlighted text or the listed page and update the source "
         "document font settings if this text is part of the main body."
     ),
+    ("P026", "possible_table_font_size_issue"): (
+        "Ordinary text in the highlighted table cell appears smaller than 10 pt. "
+        "Use at least 10 pt for the cell text and preserve the table structure."
+    ),
     ("P026", "possible_body_font_size_issue"): (
         "This page contains body-text spans outside the expected 12pt range "
         "(11–13 pt). "

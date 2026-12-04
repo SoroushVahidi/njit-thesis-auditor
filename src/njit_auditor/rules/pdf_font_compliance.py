@@ -53,6 +53,7 @@ from njit_auditor.rules.pdf_captions import (
 from njit_auditor.rules.pdf_figure_table_layout import _candidate_graphic_blocks
 from njit_auditor.rules.pdf_headings import EXPECTED_HEADINGS, normalize_heading_text
 from njit_auditor.rules.pdf_page_numbers import PAGE_NUM_RE
+from njit_auditor.rules.pdf_table_regions import line_in_table, table_regions
 
 # Mirror the top/bottom zone ratio used by P013/P023.
 _TOP_ZONE_RATIO = 0.15
@@ -239,7 +240,8 @@ def _table_caption_bboxes_by_page(pdf_doc: PdfDocument) -> dict[int, list[BBox]]
 
 
 def _collect_body_spans(
-    page: PdfPage, *, table_bands: list[tuple[float, float]] | None = None
+    page: PdfPage, *, table_bands: list[tuple[float, float]] | None = None,
+    regions: list[BBox] | None = None,
 ) -> list[PdfTextSpan]:
     """Extract candidate body-text spans from a page.
 
@@ -255,6 +257,7 @@ def _collect_body_spans(
     caption_ids = _caption_line_ids(page)
     rotation = PdfReadingFrame.for_page(page).reading_rotation
     figure_regions = _figure_regions(page)
+    regions = regions if regions is not None else table_regions(page)
 
     for block in page.text_blocks:
         if block.bbox.y1 <= top_limit or block.bbox.y0 >= bottom_limit:
@@ -281,7 +284,7 @@ def _collect_body_spans(
                 continue
             if id(line) in source_note_ids:
                 continue
-            if table_bands and _line_in_bands(line, table_bands):
+            if line_in_table(line, regions) or (table_bands and _line_in_bands(line, table_bands)):
                 continue
             if len(clean) < _MIN_LINE_LEN:
                 continue
@@ -368,6 +371,26 @@ def _is_local_script(span: PdfTextSpan, line: PdfTextLine) -> bool:
     return False
 
 
+def _is_table_math_script(span: PdfTextSpan, line: PdfTextLine) -> bool:
+    """Identify an upright multi-letter script attached to a math-font nucleus."""
+    if span.size is None or span.baseline_y is None or not span.text.strip().isalpha():
+        return False
+    for peer in line.spans:
+        if peer is span or peer.size is None or peer.baseline_y is None:
+            continue
+        font = _normalize_font(peer.font or "")
+        if classify_font(peer.font) != "math" and not font.startswith(("newtxmi", "txmi")):
+            continue
+        shift = abs(peer.baseline_y - span.baseline_y)
+        if (
+            span.size <= 0.8 * peer.size
+            and BODY_SIZE_TOLERANCE_PT < shift <= 0.6 * peer.size
+            and abs(span.bbox.x0 - peer.bbox.x1) <= SAME_MARGIN_TOLERANCE_PT
+        ):
+            return True
+    return False
+
+
 def check_pdf_font_compliance(pdf_doc: PdfDocument) -> list[AuditFinding]:
     """Emit P026 warnings for body-text pages with repeated font-size or font-family issues.
 
@@ -382,6 +405,7 @@ def check_pdf_font_compliance(pdf_doc: PdfDocument) -> list[AuditFinding]:
             continue
 
         all_lines = [line for block in page.text_blocks for line in block.lines]
+        regions = table_regions(page)
         table_bands = _table_band_ranges(
             table_caption_bboxes.get(page.page_number, []),
             all_lines,
@@ -389,8 +413,36 @@ def check_pdf_font_compliance(pdf_doc: PdfDocument) -> list[AuditFinding]:
             # Table cells may be laid out at roughly double the 10pt table
             # font's line height; they are still not ordinary body prose.
             row_pitch_ratio=2.5,
+            structural_regions=tuple(regions),
         )
-        body_spans = _collect_body_spans(page, table_bands=table_bands)
+        body_spans = _collect_body_spans(page, table_bands=table_bands, regions=regions)
+        # TeX's 10pt Computer Modern can extract as 9.96 PDF points.
+        table_size_violations = [
+            span
+            for line in all_lines if line_in_table(line, regions)
+            for span in line.spans
+            if span.size is not None and 0 < span.size < 9.9
+            and len(span.text.strip()) >= 3
+            and any(char.isalpha() for char in span.text)
+            and not _is_local_script(span, line)
+            and not _is_table_math_script(span, line)
+            and classify_font(span.font or "") != "math"
+        ]
+        if table_size_violations:
+            first = min(table_size_violations, key=lambda span: span.size or 0)
+            findings.append(AuditFinding(
+                rule_id="P026",
+                severity=Severity.WARNING,
+                page=page.page_number,
+                message="Text in a table cell appears smaller than the 10pt minimum.",
+                details={
+                    "issue_type": "possible_table_font_size_issue",
+                    "expected": "At least 10pt",
+                    "bbox": format_bbox_detail(first.bbox),
+                    "suggested_fix": "Use at least 10pt for ordinary text in table cells.",
+                    "confidence": "medium",
+                },
+            ))
         if len(body_spans) < _MIN_CANDIDATE_SPANS:
             continue
 

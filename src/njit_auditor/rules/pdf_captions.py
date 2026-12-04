@@ -387,6 +387,8 @@ def detect_caption_lines(pdf_document: PdfDocument) -> list[CaptionLine]:
 def check_pdf_captions(pdf_document: PdfDocument) -> list[AuditFinding]:
     """Emit conservative P017 caption punctuation, capitalization and spacing warnings."""
 
+    from njit_auditor.rules.pdf_title_capitalization import check_njit_title_case_phrase
+
     findings: list[AuditFinding] = []
 
     from njit_auditor.rules.pdf_caption_continuations import (
@@ -493,6 +495,28 @@ def check_pdf_captions(pdf_document: PdfDocument) -> list[AuditFinding]:
                     end_lines=end_lines,
                 )
             )
+
+        if caption.context == "body" and caption.caption_type == "table":
+            title_issues = [
+                issue for issue in check_njit_title_case_phrase(caption.caption_body)
+                if issue["reason"] == "minor_word_requires_lowercase"
+            ]
+            if title_issues:
+                first = title_issues[0]
+                finding = _caption_finding(
+                    caption,
+                    "possible_title_case_issue",
+                    first["confidence"],
+                    f"Table title may need '{first['word']}' lowercased.",
+                )
+                finding.details.update(
+                    flagged_word=first["word"],
+                    corrected_word=first["expected"],
+                    expected_or_reason=first["reason"],
+                )
+                findings.append(finding)
+                if issue_type == "possible_title_case_issue":
+                    issue_type = None
 
         if issue_type is None:
             continue

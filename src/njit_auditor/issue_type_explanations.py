@@ -25,6 +25,7 @@ _ISSUE_TYPE_LABELS: dict[str, str] = {
     # Font
     "possible_body_font_family_issue": "Possible body font family issue",
     "possible_body_font_size_issue": "Possible body font size issue",
+    "possible_table_font_size_issue": "Table cell font size",
     # Margin
     "margin_boundary_violation": "Margin boundary violation",
     # Page numbering — P013 candidates
@@ -261,6 +262,10 @@ _RULE_ISSUE_EXPLANATIONS: dict[tuple[str, str], str] = {
         "observed font value, confirm whether the flagged text is body text rather than "
         "a caption, heading, table entry, or footnote, and then correct the source "
         "document's body-text font settings if needed."
+    ),
+    ("P026", "possible_table_font_size_issue"): (
+        "The highlighted table cell appears to use ordinary text smaller than 10 pt. "
+        "Check the table cell in the source and set its text to at least 10 pt."
     ),
     ("P026", "possible_body_font_size_issue"): (
         "This means sampled body-text-like spans appear outside the expected 12pt "

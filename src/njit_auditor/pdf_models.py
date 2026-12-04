@@ -104,10 +104,11 @@ class PdfPage(BaseModel):
     is_visually_landscape: bool = False
     text_blocks: list[PdfTextBlock] = Field(default_factory=list)
     graphic_blocks: list[PdfGraphicBlock] = Field(default_factory=list)
+    vector_graphics: list[PdfGraphicBlock] = Field(default_factory=list)
     # An image/outlined page can visibly contain a folio without extractable text.
     text_extraction_unavailable: bool = False
     # Thin PDF drawing paths grouped into visible horizontal rules. Used by
-    # R035 only when repeated, aligned rules bound a real table body.
+    # float and body rules only when aligned rules bound a real table body.
     # "Horizontal" means in the page's reading frame (see
     # reading_frame_rotation); the boxes are stored in unrotated text space
     # like every other box on the page.
@@ -334,6 +335,10 @@ class PdfReadingFrame:
                 "graphic_blocks": [
                     graphic.model_copy(update={"bbox": to_frame(graphic.bbox)})
                     for graphic in page.graphic_blocks
+                ],
+                "vector_graphics": [
+                    graphic.model_copy(update={"bbox": to_frame(graphic.bbox)})
+                    for graphic in page.vector_graphics
                 ],
                 "horizontal_rules": [to_frame(rule) for rule in page.horizontal_rules],
             }

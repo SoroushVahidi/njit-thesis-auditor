@@ -63,7 +63,7 @@ def test_lot_entry_with_ie_does_not_emit_r024_for_i() -> None:
             bbox=BBox(x0=108, y0=140, x1=540, y1=152),
         ),
         PdfTextLine(
-            text="Table 1.2 Summary of Results Across All Experimental Settings .... 13",
+            text="Table 1.2 Summary of Results across All Experimental Settings .... 13",
             bbox=BBox(x0=108, y0=164, x1=540, y1=176),
         ),
         PdfTextLine(
