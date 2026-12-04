@@ -1522,10 +1522,11 @@ def test_wrapped_sebastian_like_figure_caption_checks_complete_body_p017() -> No
     assert check_pdf_captions(model) == []
 
 
-def test_wrapped_table_caption_uses_logical_body_without_scope_expansion_p017() -> None:
+@pytest.mark.parametrize("preposition", ["across", "Across"])
+def test_wrapped_table_caption_checks_complete_title_p017(preposition: str) -> None:
     model = _manual_caption_doc(
         [
-            "Table 2.1 Synthetic Results Across Experimental Groups",
+            f"Table 2.1 Synthetic Results {preposition} Experimental Groups",
             "and Additional Measures",
         ]
     )
@@ -1534,9 +1535,15 @@ def test_wrapped_table_caption_uses_logical_body_without_scope_expansion_p017() 
         caption for caption in detect_caption_lines(model) if caption.caption_type == "table"
     ]
     assert captions[0].caption_body == (
-        "Synthetic Results Across Experimental Groups and Additional Measures"
+        f"Synthetic Results {preposition} Experimental Groups and Additional Measures"
     )
-    assert check_pdf_captions(model) == []
+    findings = check_pdf_captions(model)
+    if preposition == "across":
+        assert not findings
+    else:
+        assert len(findings) == 1
+        assert findings[0].details["flagged_word"] == "Across"
+        assert findings[0].details["corrected_word"] == "across"
 
 
 def test_regular_numeric_figure_caption_remains_eligible_p017() -> None:

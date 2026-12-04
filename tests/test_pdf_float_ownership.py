@@ -164,3 +164,33 @@ def test_table_font_minimum_does_not_hide_small_cell_text(tmp_path: Path) -> Non
         document.save(path)
     findings = check_pdf_font_compliance(load_pdf_layout(str(path)))
     assert [f.details["issue_type"] for f in findings] == ["possible_table_font_size_issue"]
+
+
+@pytest.mark.parametrize(
+    ("math_font", "script_baseline", "expect_script"),
+    [
+        ("NewTXMI", 201.7, True),
+        ("CMMI10", 197.0, True),
+        ("Times-Roman", 201.7, False),
+        ("NewTXMI", 200.0, False),
+    ],
+)
+def test_roman_math_script_exemption_requires_baseline_and_font_evidence(
+    math_font: str, script_baseline: float, expect_script: bool,
+) -> None:
+    from njit_auditor.pdf_models import BBox, PdfTextLine, PdfTextSpan
+    from njit_auditor.rules.pdf_font_compliance import _is_table_math_script
+
+    nucleus = PdfTextSpan(
+        text="x", font=math_font, size=11, baseline_y=200,
+        bbox=BBox(x0=108, y0=191, x1=115, y1=202),
+    )
+    script = PdfTextSpan(
+        text="mode", font="Times-Roman", size=8, baseline_y=script_baseline,
+        bbox=BBox(x0=115, y0=script_baseline - 6, x1=132, y1=script_baseline + 2),
+    )
+    line = PdfTextLine(
+        text="xmode", spans=[nucleus, script],
+        bbox=BBox(x0=108, y0=191, x1=132, y1=204),
+    )
+    assert _is_table_math_script(script, line) is expect_script

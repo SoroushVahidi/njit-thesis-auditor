@@ -371,6 +371,26 @@ def _is_local_script(span: PdfTextSpan, line: PdfTextLine) -> bool:
     return False
 
 
+def _is_table_math_script(span: PdfTextSpan, line: PdfTextLine) -> bool:
+    """Identify an upright multi-letter script attached to a math-font nucleus."""
+    if span.size is None or span.baseline_y is None or not span.text.strip().isalpha():
+        return False
+    for peer in line.spans:
+        if peer is span or peer.size is None or peer.baseline_y is None:
+            continue
+        font = _normalize_font(peer.font or "")
+        if classify_font(peer.font) != "math" and not font.startswith(("newtxmi", "txmi")):
+            continue
+        shift = abs(peer.baseline_y - span.baseline_y)
+        if (
+            span.size <= 0.8 * peer.size
+            and BODY_SIZE_TOLERANCE_PT < shift <= 0.6 * peer.size
+            and abs(span.bbox.x0 - peer.bbox.x1) <= SAME_MARGIN_TOLERANCE_PT
+        ):
+            return True
+    return False
+
+
 def check_pdf_font_compliance(pdf_doc: PdfDocument) -> list[AuditFinding]:
     """Emit P026 warnings for body-text pages with repeated font-size or font-family issues.
 
@@ -405,6 +425,7 @@ def check_pdf_font_compliance(pdf_doc: PdfDocument) -> list[AuditFinding]:
             and len(span.text.strip()) >= 3
             and any(char.isalpha() for char in span.text)
             and not _is_local_script(span, line)
+            and not _is_table_math_script(span, line)
             and classify_font(span.font or "") != "math"
         ]
         if table_size_violations:
