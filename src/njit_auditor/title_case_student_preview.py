@@ -25,8 +25,9 @@ def title_case_comment_and_fix(details: Mapping[str, str]) -> tuple[str, str] | 
     context = details["title_case_context"]
     corrected = details.get("title_case_corrected", "")
     comment = f'In the {subject} “{context}”, change ' + changes.replace(" | ", ", ") + "."
-    fix = f'Corrected {subject} “{corrected}”.' if corrected else ""
-    return comment, fix
+    rewrite = f'Corrected {subject} “{corrected}”.' if corrected else ""
+    guidance = details.get("suggested_fix", "").strip()
+    return comment, " ".join(part for part in (guidance, rewrite) if part)
 
 
 def sanitize_title_case_line_preview(text: str, *, max_len: int = _LINE_PREVIEW_MAX) -> str:

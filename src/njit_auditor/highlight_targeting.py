@@ -231,6 +231,11 @@ def parse_highlight_bboxes_from_details(
     if target_boxes:
         return target_boxes
     if details.get("title_case_changes"):
+        # The Level 2 TOC detector identifies the entry's outline directly
+        # from the layout, including when the PDF glyph pass is unavailable.
+        if (rule_id, issue_type) == ("P024", "toc_level_capitalization"):
+            entry_box = _parse_bbox_text(str(details.get("bbox", "")).strip())
+            return [entry_box] if entry_box is not None else []
         return []
 
     boxes: list[tuple[float, float, float, float]] = []

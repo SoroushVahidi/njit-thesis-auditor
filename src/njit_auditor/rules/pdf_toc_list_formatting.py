@@ -540,6 +540,11 @@ def _check_list_case_page(
             )
             if continuations:
                 details["wrapped_line_count"] = str(1 + len(continuations))
+            instruction = (
+                "words to be lowercased"
+                if all(issue["reason"] == "minor_word_requires_lowercase" for issue in issues)
+                else "title capitalization"
+            )
             findings.append(
                 AuditFinding(
                     rule_id="P024",
@@ -548,7 +553,7 @@ def _check_list_case_page(
                     message=(
                         "List of Figures description appears to use Title Case; use sentence case."
                         if is_figure else
-                        f"{list_label} title capitalization. " + details["title_case_changes"]
+                        f"{list_label} {instruction}. " + details["title_case_changes"]
                     ),
                     details=details,
                 )
