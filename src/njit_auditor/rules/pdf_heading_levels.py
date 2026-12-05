@@ -34,8 +34,10 @@ from njit_auditor.rules.pdf_headings import (
 from njit_auditor.rules.pdf_page_numbers import PAGE_NUM_RE
 from njit_auditor.rules.pdf_title_capitalization import (
     check_apa_title_case_phrase,
+    check_njit_title_case_phrase,
     is_minor_word,
     looks_like_acronym,
+    title_case_diagnostic_details,
 )
 
 # Numbered section patterns — most specific first.
@@ -672,7 +674,7 @@ def _check_line(
             high_conf = [i for i in issues if i.get("confidence") == "high"]
             if high_conf:
                 first = high_conf[0]
-                results.append(_finding(
+                finding = _finding(
                     page.page_number,
                     issue_type="level2_title_case_issue",
                     inferred_level="2",
@@ -688,7 +690,19 @@ def _check_line(
                     line_preview=preview,
                     confidence="medium",
                     bbox=finding_bbox,
-                ))
+                )
+                njit_issues = check_njit_title_case_phrase(
+                    heading_text, protected_words=proper_nouns
+                )
+                if njit_issues:
+                    finding.details.update(title_case_diagnostic_details(
+                        heading_text, njit_issues, subject="Level 2 heading",
+                        title_bbox=finding_bbox,
+                    ))
+                    finding.message = "Level 2 heading capitalization. " + (
+                        finding.details["title_case_changes"]
+                    )
+                results.append(finding)
 
         else:  # level 3, 4, 5
             q_rule = "Q051" if level == 3 else ""

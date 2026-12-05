@@ -28,6 +28,7 @@ from njit_auditor.latex_loader import load_tex_project
 from njit_auditor.models import AuditFinding, Severity
 from njit_auditor.pdf_layout import load_pdf_layout
 from njit_auditor.pdf_models import PdfDocument
+from njit_auditor.pdf_title_case_highlights import attach_title_case_word_highlights
 from njit_auditor.rules.latex_abstract import (
     run_latex_abstract_checks,
     run_latex_abstract_word_count_check,
@@ -401,6 +402,7 @@ def collect_pdf_layout_findings(
     # Keep existing findings ahead of any new page-top warning on the same page.
     findings.extend(run_check(check_pdf_body_page_top_spacing, content_doc))
     findings.extend(run_check(check_pdf_section_page_top_spacing, content_doc))
+    attach_title_case_word_highlights(pdf_source, findings)
     page_details_by_number = {
         page.page_number: page_identity_details(page)
         for page in content_doc.pages

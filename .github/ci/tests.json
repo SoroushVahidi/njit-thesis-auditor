@@ -254,7 +254,8 @@
     "tests/test_web_retention_sweeper.py",
     "tests/test_windows_download.py",
     "tests/test_windows_install_harness.py",
-    "tests/test_windows_startup.py"
+    "tests/test_windows_startup.py",
+    "tests/test_word_specific_title_diagnostics.py"
   ],
   "local_only": {
     "tests/test_direct_sample_browser.py": "Mobile WebKit and historical sample PDFs are available only in the local validation environment.",

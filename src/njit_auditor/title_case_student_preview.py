@@ -16,6 +16,20 @@ _UNFINISHED_HEADING_END_RE = re.compile(
 )
 
 
+def title_case_comment_and_fix(details: Mapping[str, str]) -> tuple[str, str] | None:
+    """Use the same word-specific diagnosis in web, PDF, and text reports."""
+    changes = details.get("title_case_changes", "")
+    if not changes:
+        return None
+    subject = details["title_case_subject"]
+    context = details["title_case_context"]
+    corrected = details.get("title_case_corrected", "")
+    comment = f'In the {subject} “{context}”, change ' + changes.replace(" | ", ", ") + "."
+    rewrite = f'Corrected {subject} “{corrected}”.' if corrected else ""
+    guidance = details.get("suggested_fix", "").strip()
+    return comment, " ".join(part for part in (guidance, rewrite) if part)
+
+
 def sanitize_title_case_line_preview(text: str, *, max_len: int = _LINE_PREVIEW_MAX) -> str:
     """Return a short, collapsed heading/table-title snippet safe for student-facing text."""
     cleaned = " ".join(text.strip().split())
@@ -65,6 +79,7 @@ def p020_display_dedup_key(details: Mapping[str, str], *, page: int | None = Non
         details.get("corrected_word", "").strip(),
         details.get("expected_or_reason", "").strip(),
         details.get("source", "").strip(),
+        details.get("title_case_changes", ""),
     )
 
 

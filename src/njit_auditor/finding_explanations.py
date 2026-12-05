@@ -15,6 +15,7 @@ from njit_auditor.p018_guidance import (
 from njit_auditor.title_case_student_preview import (
     affected_title_phrase,
     sanitize_title_case_line_preview,
+    title_case_comment_and_fix,
     title_case_subject_kind,
 )
 from njit_auditor.toc_list_student_preview import (
@@ -2021,6 +2022,17 @@ def _build_explanation_text(
     if rule_id == "P062" and effective_issue_type == P062_ISSUE:
         if pair := describe_p062_pair(details):
             return pair
+    title_diagnostic = title_case_comment_and_fix(details)
+    if title_diagnostic is not None:
+        # Keep the established caption-specific rationale with the precise
+        # diagnosis. Terminal punctuation uses its own finding and template.
+        guidance = (
+            _EXPLANATION_TEMPLATES[(rule_id, effective_issue_type)]
+            if (rule_id, effective_issue_type) == ("P017", "possible_title_case_issue")
+            else ""
+        )
+        return " ".join(part for part in (*title_diagnostic, guidance) if part)
+
     if rule_id == "P017" and effective_issue_type == "missing_terminal_punctuation":
         continuation = caption_continuation_explanation(details)
         if continuation:

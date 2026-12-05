@@ -87,6 +87,7 @@ def _truncate(value: str, max_len: int = MAX_DETAIL_TEXT_LEN) -> str:
 # an already-short preview snippet, only by dropping whole trailing items.
 _MULTI_ITEM_DETAIL_LIMITS: dict[str, tuple[int, int]] = {
     "affected_line_texts": (340, 6),
+    "title_case_changes": (16384, 512),
     # bbox-family keys hold " | "-joined "x0,y0,x1,y1" coordinate groups
     # (e.g. P011's per-group highlight_bboxes) that can exceed the generic
     # 120-char cap on pages with 5+ separated violation groups. Each box is
@@ -105,6 +106,9 @@ _INTERNAL_STUDENT_EXPORT_DETAIL_KEYS: frozenset[str] = frozenset(
         "source_q_rule",
         "source_q_rule_basis",
         "_preserve_prior_finding_ids",
+    "_title_case_bbox",
+    "_title_case_ranges",
+    "_title_case_text",
     }
 )
 
@@ -143,6 +147,8 @@ def _sanitize_details(details: dict[str, str]) -> dict[str, str]:
         if limits is not None:
             max_len, max_items = limits
             sanitized[key] = _truncate_pipe_joined(text, max_len=max_len, max_items=max_items)
+        elif key in {"title_case_context", "title_case_corrected"}:
+            sanitized[key] = _truncate(text, 480)
         else:
             sanitized[key] = _truncate(text)
     return sanitized
@@ -3689,6 +3695,11 @@ def individual_finding_comment_and_fix(
         finalize_student_facing_comment_and_fix,
         resolve_suggested_fix_for_display,
     )
+    from njit_auditor.title_case_student_preview import title_case_comment_and_fix
+
+    title_diagnostic = title_case_comment_and_fix(details)
+    if title_diagnostic is not None:
+        return title_diagnostic
 
     comment = ""
     fix = ""
