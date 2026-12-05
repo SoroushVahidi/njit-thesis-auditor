@@ -9,6 +9,7 @@ Emits an advisory when:
     starts with a number without a recognized "Table" column heading
     (lot_entry_missing_table_prefix).
   - A List of Figures entry starts with "Table" (lof_entry_is_table).
+  - Entries repeat their list type under an independently recognized column heading.
 
 Numeric-only LoF entries are valid (Ester 2026-11-17). The word Figure is
 required for body references, not before every number in this list.
@@ -24,7 +25,10 @@ import re
 from njit_auditor.models import AuditFinding, Severity
 from njit_auditor.pdf_models import BBox, PdfDocument, format_bbox_detail
 from njit_auditor.rules.pdf_captions import _page_context, detect_caption_lines
-from njit_auditor.rules.pdf_lot_lof_column_headers import has_lot_table_column_header
+from njit_auditor.rules.pdf_lot_lof_column_headers import (
+    has_lot_table_column_header,
+    list_number_column_header,
+)
 from njit_auditor.rules.pdf_toc_alignment import (
     RIGHT_COLUMN_MIN_X_OFFSET_PT,
     RIGHT_EDGE_TOLERANCE_PT,
@@ -52,7 +56,9 @@ _NUMERIC_PREFIX_RE = re.compile(
 )
 
 
-def _prefix_geometry(entry: TocEntryLine) -> tuple[str, BBox | None]:
+def _prefix_geometry(
+    entry: TocEntryLine, *, word_only: bool = False
+) -> tuple[str, BBox | None]:
     """Locate only the entry label/type prefix, without retaining title text."""
     match = next(
         (m for pattern in (_TABLE_PREFIX_RE, _FIGURE_PREFIX_RE, _NUMERIC_PREFIX_RE)
@@ -60,7 +66,7 @@ def _prefix_geometry(entry: TocEntryLine) -> tuple[str, BBox | None]:
     )
     if match is None:
         return "", None
-    prefix = "".join(match.group().split())
+    prefix = match.group().split()[0] if word_only else "".join(match.group().split())
     remaining = prefix.casefold()
     boxes: list[BBox] = []
     for span in entry.line.spans:
@@ -233,6 +239,50 @@ def _check_lof_entry_type_page(
     return findings
 
 
+def _check_repeated_list_label(
+    context: TocPageContext, entries: list[TocEntryLine]
+) -> AuditFinding | None:
+    header = list_number_column_header(context, entries)
+    if header is None:
+        return None
+    is_table = context.page_type == "list_of_tables"
+    label = "Table" if is_table else "Figure"
+    prefix = _TABLE_PREFIX_RE if is_table else _FIGURE_PREFIX_RE
+    repeated = [
+        (entry, _prefix_geometry(entry, word_only=True)[1])
+        for entry in entries
+        if entry.page_number_token is not None
+        and abs(entry.indent_x - header.bbox.x0) <= 12
+        and prefix.match(entry.cleaned_text)
+    ]
+    if not repeated:
+        return None
+    first_entry, first_word = repeated[0]
+    boxes = [box for _, box in repeated if box is not None]
+    return AuditFinding(
+        rule_id="P055",
+        severity=Severity.WARNING,
+        page=context.page.page_number,
+        message=(
+            f"The '{label}' column heading already labels these entry numbers. "
+            f"Remove '{label}' before each entry number and keep the column heading."
+        ),
+        details={
+            "issue_type": "lot_repeated_table_label" if is_table else "lof_repeated_figure_label",
+            "section_type": context.page_type,
+            "bbox": format_bbox_detail(first_word or first_entry.line.bbox),
+            "highlight_bboxes": " | ".join(format_bbox_detail(box) for box in boxes[:12]),
+            "affected_entry_count": str(len(repeated)),
+            "confidence": "high",
+            "source_q_rule_id": "Q063" if is_table else "Q072",
+            "suggested_fix": (
+                f"Keep the '{label}' heading and entry numbers. Remove the repeated "
+                f"'{label}' from list entries. Keep body captions."
+            ),
+        },
+    )
+
+
 _BODY_REFERENCE_RE = re.compile(
     r"(?:\b(?:see|in|from|of|to|with|by)\s+(?P<inline>fig\.)\s*"
     r"(?:[A-Z][.\-])?\d+(?:[.\-]\d+)*(?!\w|\.\d)|"
@@ -303,6 +353,9 @@ def check_pdf_lot_lof_entry_type(pdf_document: PdfDocument) -> list[AuditFinding
             entry = entries[int(finding.details["entry_index"]) - entry_offset]
             finding.details.update(_entry_evidence(context, entry))
         findings.extend(page_findings)
+        repeated_label = _check_repeated_list_label(context, entries)
+        if repeated_label is not None:
+            findings.append(repeated_label)
         entry_offset += len(entries)
     findings.extend(_check_body_figure_references(
         pdf_document, {context.page.page_number for context in contexts}

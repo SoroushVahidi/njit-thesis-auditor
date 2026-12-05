@@ -680,6 +680,40 @@ _ISSUE_TEMPLATES: dict[tuple[str, str], str] = {
         "appear in non-decreasing order. Reorder entries so section numbers "
         "increase correctly down the list."
     ),
+    ("P055", "lot_repeated_table_label"): (
+        "The Table column heading already labels the numbered List of Tables entries on "
+        "page {page}. Remove the repeated Table label from the individual entries."
+    ),
+    ("P055", "lof_repeated_figure_label"): (
+        "The Figure column heading already labels the numbered List of Figures entries on "
+        "page {page}. Remove the repeated Figure label from the individual entries."
+    ),
+    ("P045", "biosketch_publication_date_repeated"): (
+        "A Biographical Sketch publication entry on page {page} repeats its publication year."
+    ),
+    ("P064", "references_publication_date_repeated"): (
+        "ACM-style references on page {page} repeat a publication year."
+    ),
+    ("P064", "references_justification_differs_from_body"): (
+        "Reference paragraphs on page {page} appear left-aligned while the body is justified."
+    ),
+    ("P043", "acknowledgements_group_order"): (
+        "Explicitly identified Acknowledgments groups on page {page} appear out of order."
+    ),
+    ("P043", "acknowledgements_group_order_review"): (
+        "Verify that the opening Acknowledgments paragraphs thank the advisor and committee "
+        "separately, in that order. Include support groups only where applicable."
+    ),
+    ("P068", "approval_page_advisor_after_committee_member"): (
+        "An explicitly identified advisor on page {page} appears after a committee member."
+    ),
+    ("P068", "approval_page_njit_affiliation_after_external_member"): (
+        "A committee entry labeled NJIT on page {page} follows an explicitly external member."
+    ),
+    ("P068", "approval_page_external_member_affiliation_field_blank"): (
+        "A printed affiliation or location field for an explicitly external member "
+        "is blank on page {page}."
+    ),
     # --- P064 references structural ---
     ("P064", "references_section_heading_not_detected"): (
         "Problem: No recognized REFERENCES or BIBLIOGRAPHY section heading "

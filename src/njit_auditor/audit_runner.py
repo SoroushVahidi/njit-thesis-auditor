@@ -45,6 +45,7 @@ from njit_auditor.rules.pdf_abstract import (
 from njit_auditor.rules.pdf_abstract_indentation import check_pdf_abstract_indentation
 from njit_auditor.rules.pdf_acknowledgements_indentation import (
     check_pdf_acknowledgements_indentation,
+    check_pdf_acknowledgements_organization,
 )
 from njit_auditor.rules.pdf_annotations import run_pdf_annotation_rule
 from njit_auditor.rules.pdf_appendix_body_headings import check_pdf_appendix_body_headings
@@ -402,6 +403,7 @@ def collect_pdf_layout_findings(
     # Keep existing findings ahead of any new page-top warning on the same page.
     findings.extend(run_check(check_pdf_body_page_top_spacing, content_doc))
     findings.extend(run_check(check_pdf_section_page_top_spacing, content_doc))
+    findings.extend(run_check(check_pdf_acknowledgements_organization, content_doc))
     attach_title_case_word_highlights(pdf_source, findings)
     page_details_by_number = {
         page.page_number: page_identity_details(page)

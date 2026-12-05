@@ -155,10 +155,12 @@ def _expected_left_x(entries: list[TocEntryLine]) -> float:
     return LEFT_MARGIN_PT
 
 
-def has_lot_table_column_header(context: TocPageContext, entries: list[TocEntryLine]) -> bool:
-    """Confirm a Table label above the entries and near their number column."""
-    if context.page_type != "list_of_tables" or not entries:
-        return False
+def list_number_column_header(
+    context: TocPageContext, entries: list[TocEntryLine]
+) -> PdfTextLine | None:
+    """Find the label above the List of Tables or Figures number column."""
+    if context.page_type not in TARGET_PAGE_TYPES or not entries:
+        return None
     # A continuation subtitle or paired header can be recovered as an
     # unnumbered logical row. Neither starts the list of entries.
     first_entry_top = min(
@@ -168,15 +170,23 @@ def has_lot_table_column_header(context: TocPageContext, entries: list[TocEntryL
         default=None,
     )
     if first_entry_top is None:
-        return False
+        return None
     expected_left_x = _expected_left_x(entries)
-    return any(
-        _matches_left_label(line.text, context.page_type)
-        and context.heading_bottom_y <= line.bbox.y0
-        and line.bbox.y1 <= first_entry_top
-        and abs(line.bbox.x0 - expected_left_x) <= LEFT_HEADER_TOLERANCE_PT
-        for line in _column_header_lines(context, entries)
+    return next(
+        (line for line in _column_header_lines(context, entries)
+         if _matches_left_label(line.text, context.page_type)
+         and context.heading_bottom_y <= line.bbox.y0
+         and line.bbox.y1 <= first_entry_top
+         and abs(line.bbox.x0 - expected_left_x) <= LEFT_HEADER_TOLERANCE_PT),
+        None,
     )
+
+
+def has_lot_table_column_header(context: TocPageContext, entries: list[TocEntryLine]) -> bool:
+    """Confirm a Table label above the entries and near their number column."""
+    return context.page_type == "list_of_tables" and list_number_column_header(
+        context, entries
+    ) is not None
 
 
 def _expected_page_x(entries: list[TocEntryLine]) -> float:
