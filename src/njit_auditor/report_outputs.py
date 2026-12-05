@@ -173,6 +173,8 @@ def _student_export_role(rule_id: str, details: dict[str, str]) -> tuple[bool, s
             return False, "inventory"
         if visible_issue_type:
             return True, "problem"
+    if issue_type == "acknowledgements_group_order_review":
+        return True, "advisory"
     return True, "problem"
 
 
@@ -361,8 +363,9 @@ _RULE_TEXT_OVERRIDES: dict[str, dict[str, str]] = {
             "subsequent paragraph's first line is indented relative to "
             "that margin. Skips pages where the Acknowledgements heading "
             "is not detected or fewer than 2 paragraphs are found. "
-            "Complements the general indentation check, which may miss "
-            "short Acknowledgements pages due to conservative thresholds. "
+            "Checks the order of explicitly identified groups and prompts for review "
+            "when group membership is ambiguous. Complements the general indentation "
+            "check on short Acknowledgements pages. "
             "Findings contain only geometry metadata -- no paragraph text."
         ),
         "remediation": (
@@ -605,7 +608,8 @@ _RULE_TEXT_OVERRIDES: dict[str, dict[str, str]] = {
         "rule_definition": (
             "Checks misplaced entries between the List of Tables and List of Figures, "
             "numbered List of Tables entries without a recognized 'Table' column heading, "
-            "and explicit 'Fig.' abbreviations in body references. List of Figures entries "
+            "repeated type labels under a recognized list column heading, and explicit "
+            "'Fig.' abbreviations in body references. List of Figures entries "
             "may begin with only a number. Bare body numbers are not classified as "
             "figure references."
         ),
@@ -661,7 +665,7 @@ _RULE_TEXT_OVERRIDES: dict[str, dict[str, str]] = {
             "numbered. Also flags an entry whose wrapped lines are spaced more "
             "widely than single spacing, and consecutive entries with no blank line "
             "between them. A hanging indent is optional and is not required. "
-            "Numbers inside a citation (years, volumes, pages) are not checked. "
+            "Checks repeated year-only publication dates in recognizable ACM entries. "
             "Findings are geometry-only -- no publication text, citation content, "
             "or names."
         ),
@@ -713,8 +717,9 @@ _RULE_TEXT_OVERRIDES: dict[str, dict[str, str]] = {
             "least two committee role labels are found but none identifies "
             "the advisor. Signature and date lines are not counted toward a "
             "warning, because committee-block layout depends on committee "
-            "size and on how each template renders signature lines. Findings "
-            "contain counts and booleans only."
+            "size and on how each template renders signature lines. Also checks printed "
+            "advisor and external-member order and explicitly blank affiliation fields. "
+            "Actual committee membership must be verified from the approved roster."
         ),
         "question": (
             "Does the Approval Page include committee role labels and "

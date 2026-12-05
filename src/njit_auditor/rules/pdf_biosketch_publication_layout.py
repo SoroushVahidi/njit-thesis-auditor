@@ -34,6 +34,7 @@ from statistics import median as _median
 
 from njit_auditor.models import AuditFinding, Severity
 from njit_auditor.pdf_models import PdfDocument, PdfPage, PdfTextLine, format_bbox_detail
+from njit_auditor.rules.pdf_citation_dates import repeated_publication_date_row
 from njit_auditor.rules.pdf_frontmatter_heading_gate import find_gate_heading_page_and_y
 
 HANGING_THRESHOLD_PT = 12.0
@@ -343,6 +344,29 @@ def check_pdf_biosketch_publication_layout(
         )
 
     entries, method = _split_entries(rows)
+    for entry_index, entry in enumerate(entries):
+        duplicate = repeated_publication_date_row([row.text for row in entry])
+        if duplicate is None:
+            continue
+        findings.append(
+            AuditFinding(
+                rule_id="P045",
+                severity=Severity.WARNING,
+                page=page.page_number,
+                message="This Biographical Sketch citation repeats its publication year.",
+                details={
+                    "issue_type": "biosketch_publication_date_repeated",
+                    "entry_index": str(entry_index),
+                    "bbox": _rows_bbox([entry[0]]),
+                    "highlight_bboxes": _rows_bbox([entry[duplicate]]),
+                    "confidence": "high",
+                    "suggested_fix": (
+                        "Keep the ACM date after the author. Remove the repeated venue year. "
+                        "Keep distinct dates and needed date precision."
+                    ),
+                },
+            )
+        )
     if len(entries) < 2 or not any(len(entry) >= 2 for entry in entries):
         return findings
 
