@@ -232,8 +232,9 @@ def test_acknowledgments_order_and_ambiguity(
 
 @pytest.mark.parametrize("outside_first", [False, True])
 @pytest.mark.parametrize("blank", [False, True])
+@pytest.mark.parametrize("advisor_first", [False, True])
 def test_committee_checks_explicit_labels_only(
-    tmp_path: Path, outside_first: bool, blank: bool
+    tmp_path: Path, outside_first: bool, blank: bool, advisor_first: bool
 ) -> None:
     path = tmp_path / "approval.pdf"
     outside = ("External committee member", "Affiliation:" if blank else "Affiliation: Example Lab")
@@ -242,12 +243,16 @@ def test_committee_checks_explicit_labels_only(
         page = document.new_page(width=612, height=792)
         page.insert_text((238, 85), "APPROVAL PAGE", fontsize=14)
         roles = (outside, internal) if outside_first else (internal, outside)
-        for index, (role, affiliation) in enumerate((("Dissertation Advisor", "NJIT"), *roles)):
+        advisor = ("Dissertation Advisor", "NJIT")
+        roles = (advisor, *roles) if advisor_first else (*roles, advisor)
+        for index, (role, affiliation) in enumerate(roles):
             y = 135 + index * 58
             page.insert_text((108, y), role, fontsize=12)
             page.insert_text((108, y + 15), affiliation, fontsize=12)
         document.save(path)
     expected = set()
+    if not advisor_first:
+        expected.add("approval_page_advisor_after_committee_member")
     if outside_first:
         expected.add("approval_page_njit_affiliation_after_external_member")
     if blank:
