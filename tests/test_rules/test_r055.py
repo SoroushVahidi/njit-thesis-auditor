@@ -296,10 +296,17 @@ def test_p055_lot_exemption_leaves_other_checks_active(tmp_path: Path) -> None:
     rule_issues = {(f.page, f.rule_id, f.details.get("issue_type")) for f in findings}
     assert {row for row in rule_issues if row[1] == "P055"} == {
         (1, "P055", "lot_entry_is_figure"),
+        (1, "P055", "lot_repeated_table_label"),
         (3, "P055", "lot_entry_missing_table_prefix"),
         (4, "P055", "lof_entry_is_table"),
         (6, "P055", "body_figure_reference_abbreviated"),
     }
+    repeated, = [
+        finding for finding in findings
+        if finding.rule_id == "P055"
+        and finding.details.get("issue_type") == "lot_repeated_table_label"
+    ]
+    assert repeated.details["affected_entry_count"] == "3"
     assert (1, "P018", "missing_page_number") in rule_issues
     assert (1, "P053", "lot_entry_has_terminal_period") in rule_issues
     assert (1, "P059", "lot_entry_numbers_not_nondecreasing") in rule_issues
