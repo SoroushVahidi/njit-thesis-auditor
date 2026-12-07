@@ -113,6 +113,16 @@ _ISSUE_TYPE_LABELS: dict[str, str] = {
     "appendix_letter_sequence_repeat": "Appendix letter sequence repeated",
     "appendix_subsection_missing_letter_prefix": "Appendix subsection number missing its letter",
     # Approval page
+    "lot_repeated_table_label": "Repeated Table label in the List of Tables",
+    "lof_repeated_figure_label": "Repeated Figure label in the List of Figures",
+    "biosketch_publication_date_repeated": "Repeated Biographical Sketch publication date",
+    "references_publication_date_repeated": "Repeated publication date in References",
+    "references_justification_differs_from_body": "Reference justification differs from the body",
+    "acknowledgements_group_order": "Acknowledgments groups out of order",
+    "acknowledgements_group_order_review": "Human review of Acknowledgments organization",
+    "approval_page_advisor_after_committee_member": "Advisor listed after a committee member",
+    "approval_page_njit_affiliation_after_external_member": "NJIT entry after external member",
+    "approval_page_external_member_affiliation_field_blank": "External member field blank",
     "approval_page_advisor_role_label_missing": "Approval page advisor role label missing",
     "approval_page_signature_blocks_sparse": "Approval page signature blocks sparse",
     "title_page_graduation_month_invalid": "Title page graduation month invalid",
@@ -763,6 +773,15 @@ _RULE_ISSUE_EXPLANATIONS: dict[tuple[str, str], str] = {
         "where NJIT expects a first-line indent. Apply a first-line indent "
         "to each subsequent Acknowledgements paragraph."
     ),
+    ("P043", "acknowledgements_group_order"): (
+        "The auditor found explicitly identified groups in an unexpected order. "
+        "Thank the advisor first, then the committee, then applicable financial "
+        "and technical support, and finish with personal acknowledgments."
+    ),
+    ("P043", "acknowledgements_group_order_review"): (
+        "The auditor could not identify the advisor and committee groups with "
+        "confidence. Check their order manually and include support groups where applicable."
+    ),
     ("P044", "abstract_first_paragraph_indented"): (
         "This means the first paragraph on the Abstract page appears indented. "
         "Remove any first-line indent from the first Abstract paragraph."
@@ -771,6 +790,11 @@ _RULE_ISSUE_EXPLANATIONS: dict[tuple[str, str], str] = {
         "This means an Abstract paragraph after the first appears flush-left "
         "where NJIT expects a first-line indent. Apply a first-line indent "
         "to each subsequent Abstract paragraph."
+    ),
+    ("P045", "biosketch_publication_date_repeated"): (
+        "A Biographical Sketch entry gives the same publication year after the "
+        "authors and in the venue details. Keep the year after the authors and "
+        "remove the redundant year-only date from the venue details."
     ),
     ("P053", "lot_entry_has_terminal_period"): (
         "This means a List of Tables entry ends with a final period. Remove the "
@@ -796,6 +820,16 @@ _RULE_ISSUE_EXPLANATIONS: dict[tuple[str, str], str] = {
     ("P055", "lof_entry_missing_figure_prefix"): (
         "List of Figures entries may begin with a number; the word Figure is not required "
         "before each entry. Review body references separately."
+    ),
+    ("P055", "lot_repeated_table_label"): (
+        "The Table column heading already identifies the entries. Remove the "
+        "highlighted Table labels and keep the column heading, entry numbers, "
+        "and body captions."
+    ),
+    ("P055", "lof_repeated_figure_label"): (
+        "The Figure column heading already identifies the entries. Remove the "
+        "highlighted Figure labels and keep the column heading, entry numbers, "
+        "and body captions."
     ),
     ("P055", "body_figure_reference_abbreviated"): (
         "Use the full word 'Figure' before the number in this body reference."
@@ -863,6 +897,16 @@ _RULE_ISSUE_EXPLANATIONS: dict[tuple[str, str], str] = {
     ("P064", "references_section_heading_not_detected"): (
         "This means no recognized REFERENCES or BIBLIOGRAPHY section heading "
         "was detected."
+    ),
+    ("P064", "references_publication_date_repeated"): (
+        "The same publication year appears after the authors and in the venue "
+        "details of an ACM-style reference. Keep the year after the authors and "
+        "remove the redundant year-only date from the venue details."
+    ),
+    ("P064", "references_justification_differs_from_body"): (
+        "The References paragraphs appear left-aligned while the body paragraphs "
+        "are justified. Match the body justification and keep the reference "
+        "entries' hanging indents."
     ),
     ("P064", "references_entry_indentation_inconsistent"): (
         "This means reference entries appear to use inconsistent indentation "

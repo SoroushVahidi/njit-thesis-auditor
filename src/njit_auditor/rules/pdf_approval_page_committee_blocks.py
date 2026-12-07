@@ -14,8 +14,8 @@ APPROVAL PAGE. Q015–Q020 remain manual-only and are not checked.
 `docs/status/r068_ester_approval_committee_spacing_followup_20260921.md`.
 `approval_page_advisor_role_label_missing` is unaffected and remains active.
 
-Does not read or quote committee-member names, honorifics, affiliations,
-signature images, or approval-page prose. Findings contain counts and booleans only.
+Uses explicit approval-page role and affiliation labels for order and blank-field checks.
+Does not infer actual membership or quote committee-member names or other personal details.
 """
 
 from __future__ import annotations
@@ -23,7 +23,7 @@ from __future__ import annotations
 import re
 
 from njit_auditor.models import AuditFinding, Severity
-from njit_auditor.pdf_models import PdfDocument, PdfPage
+from njit_auditor.pdf_models import PdfDocument, PdfPage, PdfTextLine, format_bbox_detail
 from njit_auditor.rules.pdf_frontmatter_heading_gate import (
     _eligible_page_numbers,
     find_gate_matches_for_heading,
@@ -268,6 +268,80 @@ def _make_finding(
     )
 
 
+_INTERNAL_AFFILIATION_RE = re.compile(r"(?:njit|new jersey institute of technology)[.,]?$", re.I)
+_EXTERNAL_ROLE_RE = re.compile(r"\b(?:external|outside|non[- ]njit) committee member\b", re.I)
+_AFFILIATION_LABEL_RE = re.compile(r"^\s*(?:affiliation|institution|employer)\s*:\s*(.*)$", re.I)
+_EMPTY_FIELD_RE = re.compile(
+    r"^\s*(?:affiliation|institution|employer|location)\s*:\s*[_—–-]*$", re.I
+)
+
+
+def _explicit_committee_format_findings(page: PdfPage) -> list[AuditFinding]:
+    """Recognize printed committee roles and affiliation labels, without inferring status."""
+    lines = sorted(
+        (line for block in page.text_blocks for line in block.lines if line.text.strip()),
+        key=lambda line: (line.bbox.y0, line.bbox.x0),
+    )
+    starts = [index for index, line in enumerate(lines) if _is_role_label_line(line.text)]
+    if len(starts) < 2:
+        return []
+    internal_after_external: PdfTextLine | None = None
+    advisor_after_member: PdfTextLine | None = None
+    empty_external_field: PdfTextLine | None = None
+    seen_external = False
+    seen_member = False
+    for start, stop in zip(starts, starts[1:] + [len(lines)], strict=True):
+        role = lines[start]
+        block = [line for line in lines[start + 1:stop] if line.bbox.y0 - role.bbox.y0 <= 50]
+        if _advisor_role_present([role.text]):
+            if seen_member and advisor_after_member is None:
+                advisor_after_member = role
+        else:
+            seen_member = True
+        external = bool(_EXTERNAL_ROLE_RE.search(role.text))
+        internal = any(
+            _INTERNAL_AFFILIATION_RE.fullmatch(value)
+            for line in block
+            if (match := _AFFILIATION_LABEL_RE.match(line.text))
+            if (value := match[1].strip())
+        )
+        if external and not internal:
+            seen_external = True
+            if empty_external_field is None:
+                empty_external_field = next(
+                    (line for line in block if _EMPTY_FIELD_RE.fullmatch(line.text)), None
+                )
+        elif internal and not external and seen_external and internal_after_external is None:
+            internal_after_external = role
+
+    return [
+        AuditFinding(
+            rule_id=_RULE_ID,
+            severity=Severity.WARNING,
+            page=page.page_number,
+            message=message,
+            details={
+                "issue_type": issue,
+                "bbox": format_bbox_detail(line.bbox),
+                "confidence": "high",
+                "suggested_fix": fix,
+            },
+        )
+        for line, issue, message, fix in (
+            (advisor_after_member, "approval_page_advisor_after_committee_member",
+             "An explicitly identified advisor is listed after another committee member.",
+             "Place the advisor entries before the other committee entries."),
+            (internal_after_external, "approval_page_njit_affiliation_after_external_member",
+             "A committee entry labeled NJIT follows an explicitly labeled external member.",
+             "Verify the affiliations using the approved roster and place external entries last."),
+            (empty_external_field, "approval_page_external_member_affiliation_field_blank",
+             "A printed affiliation or location field is blank for an explicitly external member.",
+             "Use the approved affiliation and location details for the external member."),
+        )
+        if line is not None
+    ]
+
+
 def check_pdf_approval_page_committee_blocks(pdf_document: PdfDocument) -> list[AuditFinding]:
     """Emit P068 warnings when approval-page committee blocks look structurally sparse.
 
@@ -313,7 +387,7 @@ def check_pdf_approval_page_committee_blocks(pdf_document: PdfDocument) -> list[
     )
     confidence = _confidence(role_label_count, signature_date_indicator_count)
 
-    findings: list[AuditFinding] = []
+    findings = _explicit_committee_format_findings(page)
     required_indicators = max(2, role_label_count)
 
     if not advisor_label_present:

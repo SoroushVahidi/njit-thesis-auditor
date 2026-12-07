@@ -5,7 +5,7 @@ Partial heuristic PDF coverage for Q044 and Q045:
   - Q045: Does every Acknowledgements paragraph after the first begin with a visible indent?
 
 Acknowledgements page only. Does not duplicate P015 (general paragraph indentation).
-Does not check Acknowledgements content, heading style, or page numbering.
+Organization checks use explicitly named groups; personal details are never reported.
 """
 
 from __future__ import annotations
@@ -13,7 +13,8 @@ from __future__ import annotations
 import re
 
 from njit_auditor.models import AuditFinding, Severity
-from njit_auditor.pdf_models import PdfDocument, PdfPage, PdfTextLine
+from njit_auditor.pdf_models import PdfDocument, PdfPage, PdfTextLine, format_bbox_detail
+from njit_auditor.rules.pdf_frontmatter_heading_gate import find_gate_heading_page_and_y
 from njit_auditor.rules.pdf_headings import find_named_frontmatter_headings, normalize_heading_text
 
 INDENT_THRESHOLD_PT = 18.0
@@ -75,6 +76,91 @@ def _group_paragraphs(lines: list[PdfTextLine]) -> list[list[PdfTextLine]]:
         else:
             groups.append([line])
     return groups
+
+
+# Classify only explicitly named roles. The order values follow the OGS
+# front-matter example; funding and technical support are conditional.
+_ACKNOWLEDGEMENT_ROLES = (
+    ("advisor", r"\b(?:(?:my|our|thesis|dissertation|research)\s+advis[eo]rs?|advis[eo]rs?\s*:)"),
+    ("committee", r"\b(?:(?:my|our|thesis|dissertation)\s+committee|committee members"
+     r"|committee\s*:)"),
+    ("financial support", r"\b(?:financial support|funding|funded by)\b"),
+    ("technical support", r"\btechnical (?:support|assistance)\b"),
+    ("family and friends", r"\b(?:(?:my|our)\s+(?:family|friends|parents)|family and friends)\b"),
+)
+
+
+def check_pdf_acknowledgements_organization(document: PdfDocument) -> list[AuditFinding]:
+    """Check clearly identified groups without classifying people from their names."""
+    result = find_gate_heading_page_and_y(document, _HEADING_LABEL)
+    if result is None:
+        return []
+    page, heading_y = result
+    lines = _lines_below_heading(page, heading_y)
+    if not lines:
+        return []
+    left = min(line.bbox.x0 for line in lines)
+    # OGS uses a flush first paragraph and first-line indentation thereafter.
+    # Double-spaced wrapped lines can have the same gap as a paragraph break.
+    paragraphs: list[list[PdfTextLine]] = []
+    for line in lines:
+        if (
+            not paragraphs
+            or line.bbox.y0 - paragraphs[-1][-1].bbox.y1 > MAX_PARA_GAP_PT
+            or line.bbox.x0 - left >= INDENT_THRESHOLD_PT
+        ):
+            paragraphs.append([])
+        paragraphs[-1].append(line)
+
+    categorized: list[list[int]] = []
+    for paragraph in paragraphs:
+        text = " ".join(line.text for line in paragraph)
+        categorized.append([
+            index for index, (_, pattern) in enumerate(_ACKNOWLEDGEMENT_ROLES)
+            if re.search(pattern, text, re.IGNORECASE)
+        ])
+    singleton = [(index, roles[0]) for index, roles in enumerate(categorized) if len(roles) == 1]
+    order_violation = next(
+        (index for (_, previous), (index, later) in zip(singleton, singleton[1:])
+         if previous > later),
+        None,
+    )
+    if order_violation is not None:
+        return [AuditFinding(
+            rule_id="P043",
+            severity=Severity.WARNING,
+            page=page.page_number,
+            message="Explicitly identified Acknowledgments paragraphs appear out of order.",
+            details={
+                "issue_type": "acknowledgements_group_order",
+                "bbox": format_bbox_detail(paragraphs[order_violation][0].bbox),
+                "confidence": "high",
+                "suggested_fix": (
+                    "Thank the advisor, then committee, then applicable financial and technical "
+                    "support, then family and friends."
+                ),
+            },
+        )]
+    early_roles = {role for roles in categorized[:2] for role in roles}
+    if early_roles & {0, 1} and (categorized[:2] != [[0], [1]] or any(
+        len(roles) > 1 for roles in categorized[2:]
+    )):
+        return [AuditFinding(
+            rule_id="P043",
+            severity=Severity.WARNING,
+            page=page.page_number,
+            message="Human review: verify the organization of the Acknowledgments.",
+            details={
+                "issue_type": "acknowledgements_group_order_review",
+                "bbox": format_bbox_detail(paragraphs[0][0].bbox),
+                "triage_tier": "review",
+                "suggested_fix": (
+                    "Check separate advisor and committee paragraphs, then applicable support, "
+                    "then personal acknowledgments."
+                ),
+            },
+        )]
+    return []
 
 
 def check_pdf_acknowledgements_indentation(

@@ -38,7 +38,7 @@ Existing indentation and irregularity thresholds remain unchanged.
 
 P064 does NOT check:
   - Citation style compliance (APA, IEEE, ACM, MLA, Chicago) — advisor-dependent.
-  - Reference entry content: author names, journal titles, DOIs, URLs.
+  - Correctness of author names, journal titles, DOIs, or URLs.
   - In-text citation markers in body paragraphs.
   - Completeness: every in-text citation has a corresponding entry.
   - BibTeX/TeX source citation consistency.
@@ -66,7 +66,9 @@ import re
 import statistics
 
 from njit_auditor.models import AuditFinding, Severity
-from njit_auditor.pdf_models import BBox, PdfDocument, PdfPage, PdfTextLine
+from njit_auditor.pdf_models import BBox, PdfDocument, PdfPage, PdfTextLine, format_bbox_detail
+from njit_auditor.rules.pdf_citation_dates import repeated_publication_date_row
+from njit_auditor.rules.pdf_indentation import group_lines_into_paragraphs
 
 # ---------------------------------------------------------------------------
 # Constants
@@ -1000,6 +1002,124 @@ def _check_spacing_pattern(
 # ---------------------------------------------------------------------------
 
 
+_REFERENCE_LINK = re.compile(r"(?i)https?://|www\.|\bdoi\s*:|\b10\.\d{4,9}/")
+
+
+def _body_justification_margin(
+    document: PdfDocument, body_start: int | None, heading_page: int
+) -> float | None:
+    if body_start is None:
+        return None
+    margins: list[float] = []
+    paragraph_count = 0
+    for page in document.pages:
+        if not body_start <= page.page_number < heading_page or page.is_visually_landscape:
+            continue
+        for paragraph in group_lines_into_paragraphs(page):
+            if len(paragraph) < 3 or any(
+                row.bbox.width < 0.5 * page.width for row in paragraph[:-1]
+            ):
+                continue
+            if abs(paragraph[1].bbox.x0 - paragraph[-1].bbox.x0) > 4:
+                continue
+            if any(_REFERENCE_LINK.search(row.text) for row in paragraph):
+                continue
+            margins.extend(page.width - row.bbox.x1 for row in paragraph[:-1])
+            paragraph_count += 1
+        if paragraph_count >= 6:
+            break
+    if paragraph_count < 3 or len(margins) < 8:
+        return None
+    margin = statistics.median(margins)
+    return margin if sum(abs(x - margin) <= 2 for x in margins) >= 0.8 * len(margins) else None
+
+
+def _check_reference_alignment(
+    page: PdfPage, entries: list[list[PdfTextLine]], body_margin: float
+) -> AuditFinding | None:
+    # The last line is expected to be short. Also exclude hard line breaks
+    # around URLs/DOIs and short or sparsely extracted citation fragments.
+    rows: list[tuple[int, PdfTextLine]] = []
+    for index, entry in enumerate(entries):
+        for row, following in zip(entry, entry[1:]):
+            if (
+                row.bbox.width >= 0.45 * page.width
+                and not _REFERENCE_LINK.search(row.text)
+                and not _REFERENCE_LINK.search(following.text[:35])
+                and len(following.text.split()[0]) <= 22
+            ):
+                rows.append((index, row))
+    edge = page.width - body_margin
+    ragged = [(index, row) for index, row in rows if 5 < edge - row.bbox.x1 < 0.2 * page.width]
+    if (
+        len(rows) < 6
+        or len({index for index, _ in ragged}) < 3
+        or len(ragged) < 0.5 * len(rows)
+        or not any(abs(row.bbox.x1 - edge) <= 2 for _, row in rows)
+        or max(row.bbox.x1 for _, row in ragged) - min(row.bbox.x1 for _, row in ragged) < 8
+    ):
+        return None
+    return AuditFinding(
+        rule_id=_RULE_ID,
+        severity=Severity.WARNING,
+        page=page.page_number,
+        message="Reference paragraphs appear left-aligned while the manuscript body is justified.",
+        details={
+            "issue_type": "references_justification_differs_from_body",
+            "bbox": format_bbox_detail(ragged[0][1].bbox),
+            "affected_entry_count": str(len({index for index, _ in ragged})),
+            "confidence": "high",
+            "suggested_fix": (
+                "Justify References as in the body. Keep hanging indents, citation style, "
+                "and naturally short final lines."
+            ),
+        },
+    )
+
+
+def _check_reference_dates_and_alignment(
+    document: PdfDocument, section: list[PdfPage], heading_page: int, body_start: int | None
+) -> list[AuditFinding]:
+    body_margin = _body_justification_margin(document, body_start, heading_page)
+    findings: list[AuditFinding] = []
+    for page in section:
+        if page.is_visually_landscape:
+            continue
+        entries, _ = _anchored_entries(_reference_rows(page, heading_page))
+        if not entries:
+            continue
+        date_rows = [
+            entry[duplicate]
+            for entry in entries
+            if (duplicate := repeated_publication_date_row([row.text for row in entry])) is not None
+        ]
+        if date_rows:
+            findings.append(AuditFinding(
+                rule_id=_RULE_ID,
+                severity=Severity.WARNING,
+                page=page.page_number,
+                message="ACM-style references on this page repeat a publication year.",
+                details={
+                    "issue_type": "references_publication_date_repeated",
+                    "bbox": format_bbox_detail(date_rows[0].bbox),
+                    "highlight_bboxes": " | ".join(
+                        format_bbox_detail(row.bbox) for row in date_rows
+                    ),
+                    "affected_entry_count": str(len(date_rows)),
+                    "confidence": "high",
+                    "suggested_fix": (
+                        "Keep the ACM date after the author. Remove the repeated venue year. "
+                        "Keep distinct dates and needed date precision."
+                    ),
+                },
+            ))
+        if body_margin is not None:
+            alignment = _check_reference_alignment(page, entries, body_margin)
+            if alignment is not None:
+                findings.append(alignment)
+    return findings
+
+
 def check_pdf_references_citations_structural(
     pdf_doc: PdfDocument,
 ) -> list[AuditFinding]:
@@ -1014,6 +1134,9 @@ def check_pdf_references_citations_structural(
 
     Returns an empty list when no supported finding applies. Later B/C abstentions
     preserve independently established D/E compliance findings.
+      F. references_publication_date_repeated — duplicated ACM-style publication year.
+      G. references_justification_differs_from_body — clear layout mismatch.
+
     Privacy: no reference entry text, author names, or citation content in findings.
     """
     if not pdf_doc.pages:
@@ -1052,6 +1175,9 @@ def check_pdf_references_citations_structural(
     # gates abstain, preserve any compliance findings already supported by
     # reliable anchored-entry evidence.
     findings = _check_spacing_pattern(section_pages, heading_page, heading_kw)
+    findings.extend(_check_reference_dates_and_alignment(
+        pdf_doc, section_pages, heading_page, body_start
+    ))
 
     # --- Collect and group entry candidates ---
     lines = _collect_lines_from_section(section_pages, heading_page, heading_kw)

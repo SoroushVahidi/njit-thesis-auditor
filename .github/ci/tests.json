@@ -12,6 +12,7 @@
     "tests/test_analytics_schema.py",
     "tests/test_analytics_store.py",
     "tests/test_analytics_web.py",
+    "tests/test_annotation_driven_pdf_coverage.py",
     "tests/test_atomic_presentation_inventory_script.py",
     "tests/test_atomic_presentation_wording_fixes.py",
     "tests/test_audit_runner.py",
