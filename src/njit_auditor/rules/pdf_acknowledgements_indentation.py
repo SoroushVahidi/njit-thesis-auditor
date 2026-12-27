@@ -102,9 +102,15 @@ def _opening_roles(text: str) -> list[int]:
         opening, re.IGNORECASE,
     ):
         return []
-    roles = [index for index, (_, pattern) in enumerate(_ACKNOWLEDGEMENT_ROLES)
-             if re.search(pattern, opening, re.IGNORECASE)]
-    # A named recipient can be thanked for providing technical or financial support.
+    # The explanation of a contribution may mention a different person or job.
+    recipient = re.split(
+        r"\bfor\s+(?:providing|giving|helping|their|his|her|its)\b",
+        opening, maxsplit=1, flags=re.IGNORECASE,
+    )[0]
+    roles = [
+        index for index, (_, pattern) in enumerate(_ACKNOWLEDGEMENT_ROLES)
+        if re.search(pattern, recipient if index in {0, 1, 4} else opening, re.IGNORECASE)
+    ]
     recipients = [index for index in roles if index in {0, 1, 4}]
     return recipients or roles
 

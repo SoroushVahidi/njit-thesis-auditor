@@ -235,5 +235,7 @@ def test_table_title_preserves_extracted_whitespace_spans(tmp_path: Path) -> Non
         pdf.save(path)
     finding, = [f for f in run_pdf_audit_full(path) if f.rule_id == "P017"]
     assert finding.details["flagged_word"] == "Across"
-    assert finding.details["title_case_corrected"] == "Properties across Several Models"
+    assert finding.details["title_case_context"] == "Properties Across Several Models"
+    diagnostic = title_case_comment_and_fix(finding.details)
+    assert diagnostic and "“Across” → “across”" in diagnostic[1]
     assert _target_words(path, finding) == ["Across"]

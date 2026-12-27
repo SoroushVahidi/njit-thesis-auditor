@@ -541,7 +541,7 @@ def check_pdf_captions(pdf_document: PdfDocument) -> list[AuditFinding]:
                     title_bbox=caption.title_bbox,
                     complete=(
                         title_issues == all_issues and end_is_resolved
-                        and (len(end_lines) <= 1 or caption.caption_body.endswith(terminal_text))
+                        and (not end_lines or caption.caption_body.endswith(terminal_text))
                     ),
                 )
                 finding = _caption_finding(

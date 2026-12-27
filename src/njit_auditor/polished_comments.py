@@ -862,6 +862,9 @@ _REMEDIATION_OVERRIDES: dict[str, str] = {
 # that do not apply here. An empty string means "this finding's comment body
 # already states the complete fix; do not append anything else."
 _ISSUE_REMEDIATION_OVERRIDES: dict[tuple[str, str], str] = {
+    ("P030", "missing_symbols_continued_heading"): (
+        "Add LIST OF SYMBOLS (Continued) above the symbol entries on this page."
+    ),
     ("P016", "blank_line_above_continuing_body_text"): (
         "Remove the extra blank line so the continuing body text starts at its normal top margin."
     ),
@@ -2387,7 +2390,10 @@ def resolve_suggested_fix_for_display(
         and cleaned in {_P075_GENERIC_LEADER_FIX, _remediation_by_rule().get(rule_id)}
     ):
         return _resolve_remediation(rule_id, issue_type)
-    if rule_id in {"P027", "P065", "P067"} and cleaned == _remediation_by_rule().get(rule_id):
+    if (
+        rule_id in {"P027", "P065", "P067"}
+        or (rule_id, issue_type) == ("P030", "missing_symbols_continued_heading")
+    ) and cleaned == _remediation_by_rule().get(rule_id):
         # Older reports may already contain the combined catalog wording.
         return _resolve_remediation(rule_id, issue_type)
     if cleaned:

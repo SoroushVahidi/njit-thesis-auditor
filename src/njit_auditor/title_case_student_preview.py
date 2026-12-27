@@ -27,6 +27,8 @@ def title_case_comment_and_fix(details: Mapping[str, str]) -> tuple[str, str] | 
     comment = f'In the {subject} “{context}”, change ' + changes.replace(" | ", ", ") + "."
     rewrite = f'Corrected {subject} “{corrected}”.' if corrected else ""
     guidance = details.get("suggested_fix", "").strip()
+    if not guidance and not rewrite:
+        return comment, f"Change {changes.replace(' | ', ', ')} in the {subject}."
     return comment, " ".join(part for part in (guidance, rewrite) if part)
 
 

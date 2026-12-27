@@ -8376,6 +8376,11 @@ def test_p030_symbols_headerless_continuation_targets_first_paired_row(tmp_path:
     assert warning.rule_id == "P030" and warning.page == 3
     assert warning.details["section_type"] == "list_of_symbols"
     assert warning.details["expected_heading"] == "LIST OF SYMBOLS (Continued)"
+    from njit_auditor.polished_comments import resolve_suggested_fix_for_display
+
+    assert resolve_suggested_fix_for_display("P030", warning.details["issue_type"]) == (
+        "Add LIST OF SYMBOLS (Continued) above the symbol entries on this page."
+    )
     assert warning.details["observed_heading"] == ""
     assert warning.details["continuation_index"] == "3"
     assert warning.details["section_start_page"] == "1"
