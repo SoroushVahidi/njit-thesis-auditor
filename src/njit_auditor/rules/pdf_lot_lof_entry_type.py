@@ -271,7 +271,7 @@ def _check_repeated_list_label(
             "issue_type": "lot_repeated_table_label" if is_table else "lof_repeated_figure_label",
             "section_type": context.page_type,
             "bbox": format_bbox_detail(first_word or first_entry.line.bbox),
-            "highlight_bboxes": " | ".join(format_bbox_detail(box) for box in boxes[:12]),
+            "highlight_bboxes": " | ".join(format_bbox_detail(box) for box in boxes),
             "affected_entry_count": str(len(repeated)),
             "confidence": "high",
             "source_q_rule_id": "Q063" if is_table else "Q072",

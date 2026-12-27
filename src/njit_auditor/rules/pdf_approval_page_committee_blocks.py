@@ -270,10 +270,34 @@ def _make_finding(
 
 _INTERNAL_AFFILIATION_RE = re.compile(r"(?:njit|new jersey institute of technology)[.,]?$", re.I)
 _EXTERNAL_ROLE_RE = re.compile(r"\b(?:external|outside|non[- ]njit) committee member\b", re.I)
-_AFFILIATION_LABEL_RE = re.compile(r"^\s*(?:affiliation|institution|employer)\s*:\s*(.*)$", re.I)
-_EMPTY_FIELD_RE = re.compile(
-    r"^\s*(?:affiliation|institution|employer|location)\s*:\s*[_—–-]*$", re.I
+_MEMBER_FIELD_RE = re.compile(
+    r"^\s*(affiliation|institution|employer|location)\s*:\s*(.*)$", re.I
 )
+
+
+def _member_fields(
+    lines: list[PdfTextLine], role: PdfTextLine
+) -> list[tuple[PdfTextLine, str, str]]:
+    """Read labeled fields, including adjacent PDF text runs and wrapped values."""
+    fields = []
+    for index, line in enumerate(lines):
+        match = _MEMBER_FIELD_RE.match(line.text)
+        if not match or line.bbox.y0 - role.bbox.y0 > 50:
+            continue
+        value = match[2].strip(" _—–-")
+        if not value and index + 1 < len(lines):
+            following = lines[index + 1]
+            next_text = following.text.strip()
+            if (
+                following.bbox.y0 - line.bbox.y1 <= max(5, line.bbox.height)
+                and following.bbox.x0 >= line.bbox.x0 - 3
+                and any(ch.isalnum() for ch in next_text)
+                and not re.match(r"^[^:]{1,40}:", next_text)
+                and not _is_signature_label(next_text)
+            ):
+                value = next_text
+        fields.append((line, match[1].casefold(), value))
+    return fields
 
 
 def _explicit_committee_format_findings(page: PdfPage) -> list[AuditFinding]:
@@ -292,7 +316,7 @@ def _explicit_committee_format_findings(page: PdfPage) -> list[AuditFinding]:
     seen_member = False
     for start, stop in zip(starts, starts[1:] + [len(lines)], strict=True):
         role = lines[start]
-        block = [line for line in lines[start + 1:stop] if line.bbox.y0 - role.bbox.y0 <= 50]
+        fields = _member_fields(lines[start + 1:stop], role)
         if _advisor_role_present([role.text]):
             if seen_member and advisor_after_member is None:
                 advisor_after_member = role
@@ -300,16 +324,14 @@ def _explicit_committee_format_findings(page: PdfPage) -> list[AuditFinding]:
             seen_member = True
         external = bool(_EXTERNAL_ROLE_RE.search(role.text))
         internal = any(
-            _INTERNAL_AFFILIATION_RE.fullmatch(value)
-            for line in block
-            if (match := _AFFILIATION_LABEL_RE.match(line.text))
-            if (value := match[1].strip())
+            kind != "location" and _INTERNAL_AFFILIATION_RE.fullmatch(value)
+            for _, kind, value in fields
         )
         if external and not internal:
             seen_external = True
             if empty_external_field is None:
                 empty_external_field = next(
-                    (line for line in block if _EMPTY_FIELD_RE.fullmatch(line.text)), None
+                    (line for line, _, value in fields if not value), None
                 )
         elif internal and not external and seen_external and internal_after_external is None:
             internal_after_external = role
