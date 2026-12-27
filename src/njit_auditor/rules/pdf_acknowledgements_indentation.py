@@ -114,7 +114,17 @@ def check_pdf_acknowledgements_organization(document: PdfDocument) -> list[Audit
 
     categorized: list[list[int]] = []
     for paragraph in paragraphs:
-        text = " ".join(line.text for line in paragraph)
+        text = " ".join(line.text_with_separators or line.text for line in paragraph)
+        # Narrative references to a role do not identify a group being thanked.
+        clauses = re.split(r"(?<=[.!?])\s+(?=[A-Z])", text)
+        text = " ".join(
+            clause for clause in clauses
+            if re.search(
+                r"\b(?:thank(?:s|ed)?|grateful|gratitude|appreciat(?:e|ion|ive)|"
+                r"acknowledge|indebted|funded by)\b|^\s*(?:advis[eo]r|committee)\s*:",
+                clause, re.IGNORECASE,
+            )
+        )
         categorized.append([
             index for index, (_, pattern) in enumerate(_ACKNOWLEDGEMENT_ROLES)
             if re.search(pattern, text, re.IGNORECASE)

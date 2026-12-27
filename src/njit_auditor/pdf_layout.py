@@ -487,6 +487,7 @@ def load_pdf_layout(pdf_path: str | bytes) -> PdfDocument:
                     # stable. Callers that need geometry-aware word breaks (P020
                     # titles/captions) use join_content_span_texts(spans) explicitly.
                     line_text = "".join(span_text_chunks).strip()
+                    source_text = "".join(span.get("text", "") for span in line["spans"]).strip()
                     block_text_chunks.append(line_text)
                     baselines = [
                         float(origin[1])
@@ -504,6 +505,7 @@ def load_pdf_layout(pdf_path: str | bytes) -> PdfDocument:
                                 y1=float(line["bbox"][3]),
                             ),
                             text=line_text,
+                            text_with_separators=source_text if source_text != line_text else None,
                             baseline_y=_median(baselines) if baselines else None,
                             line_dir=_parse_line_dir(line.get("dir")),
                             wmode=int(wmode_raw) if wmode_raw is not None else None,

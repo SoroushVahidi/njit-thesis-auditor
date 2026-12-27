@@ -155,8 +155,8 @@ def p036_short_likely_problem(before_preview: str, after_preview: str) -> str:
 
 def p036_short_suggested_fix() -> str:
     return (
-        "Add visible double spacing or a blank line between consecutive entries in "
-        "the TOC, List of Tables, or List of Figures."
+        "Add visible double spacing between the two entries. Keep lines within a wrapped "
+        "title single-spaced."
     )
 
 

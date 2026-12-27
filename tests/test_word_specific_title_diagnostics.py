@@ -221,3 +221,19 @@ def test_unverified_geometry_keeps_word_advice_without_guessing(tmp_path: Path) 
     assert not parse_highlight_bboxes_from_details(finding.details, rule_id="P017")
     assert "“Across” → “across”" in title_case_comment_and_fix(finding.details)[0]
     assert not any(key.startswith("_title_case") for key in finding.details)
+
+def test_table_title_preserves_extracted_whitespace_spans(tmp_path: Path) -> None:
+    path = tmp_path / "table-title.pdf"
+    with fitz.open() as pdf:
+        page = pdf.new_page()
+        x = 108.0
+        for text, font in (
+            ("Table 1.1 Properties", "tiro"), (" ", "hebo"), ("Across Several Models", "tiro"),
+        ):
+            page.insert_text((x, 120), text, fontname=font, fontsize=12)
+            x += fitz.get_text_length(text, fontname=font, fontsize=12)
+        pdf.save(path)
+    finding, = [f for f in run_pdf_audit_full(path) if f.rule_id == "P017"]
+    assert finding.details["flagged_word"] == "Across"
+    assert finding.details["title_case_corrected"] == "Properties across Several Models"
+    assert _target_words(path, finding) == ["Across"]

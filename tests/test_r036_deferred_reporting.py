@@ -34,12 +34,13 @@ def test_font_height_fallback_alone_does_not_establish_single_spacing(section):
     assert all(f.rule_id == "P036" for f in findings)
     assert check_pdf_toc_list_entry_spacing(doc) == []
 
+@pytest.mark.parametrize("height", [12, 16])
 @pytest.mark.parametrize("gap,neighbor,expected", [(14, 28, 1), (28, 28, 0), (14, 20, 0)])
-def test_wrapped_entry_with_two_measured_peer_gaps(gap, neighbor, expected):
+def test_wrapped_entry_with_two_measured_peer_gaps(gap, neighbor, expected, height):
     doc = _make_doc({1: [
         _line("1.1 First entry ......... 2", 150),
         _line("1.2 Second entry with a long title", 178),
-        _line("continued on another line ......... 4", 192, x0=142),
+        _line("continued on another line ......... 4", 192, x0=142, height=height),
         _line("1.3 Third entry ......... 5", 192 + gap),
         _line("1.4 Fourth entry ......... 7", 192 + gap + neighbor),
     ]})
@@ -50,3 +51,6 @@ def test_wrapped_entry_with_two_measured_peer_gaps(gap, neighbor, expected):
         assert finding.details["entry_pair_index"] == "1"
         assert finding.details["required_gap_points"] == "28.0"
         assert finding.details["bbox"]
+        assert "1.2 Second entry" in finding.details["previous_entry_preview"]
+        if height > gap:
+            assert len(finding.details["highlight_bboxes"].split(" | ")) == 2

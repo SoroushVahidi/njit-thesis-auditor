@@ -69,6 +69,8 @@ class PdfTextLine(BaseModel):
     spans: list[PdfTextSpan] = Field(default_factory=list)
     bbox: BBox
     text: str
+    # Original text when the reader provided separate whitespace-only spans.
+    text_with_separators: str | None = None
     baseline_y: float | None = None
     line_dir: tuple[float, float] | None = None
     wmode: int | None = None

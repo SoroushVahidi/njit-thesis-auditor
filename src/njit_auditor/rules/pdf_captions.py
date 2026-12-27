@@ -291,6 +291,8 @@ def _group_caption_text(
     block_lines: list[PdfTextLine],
     index: int,
     first_body: str,
+    *,
+    table_title: bool,
 ) -> tuple[str, str, BBox]:
     lines = [block_lines[index]]
     raw_parts = [normalize_caption_text(block_lines[index].text)]
@@ -301,7 +303,10 @@ def _group_caption_text(
         if not _is_caption_continuation_line(previous, following):
             break
         raw_parts.append(clean)
-        body_parts.append(clean)
+        body_parts.append(
+            normalize_caption_text(following.text_with_separators)
+            if table_title and following.text_with_separators else clean
+        )
         lines.append(following)
         previous = following
     return (
@@ -378,11 +383,17 @@ def detect_caption_lines(pdf_document: PdfDocument) -> list[CaptionLine]:
                     continue
                 if _next_line_is_paragraph_continuation(body, page_lines, index):
                     continue
-                raw_text, caption_body, title_bbox = _group_caption_text(
-                    block_lines, block_index, body
-                )
                 label = match.group("label").lower()
                 caption_type = "table" if label == "table" else "figure"
+                table_title = context == "body" and caption_type == "table"
+                if table_title and line.text_with_separators:
+                    readable = normalize_caption_candidate_text(line.text_with_separators)
+                    readable_match = CAPTION_START_RE.match(readable)
+                    if readable_match and readable_match.group("number") == match.group("number"):
+                        body = normalize_caption_text(readable_match.group("body"))
+                raw_text, caption_body, title_bbox = _group_caption_text(
+                    block_lines, block_index, body, table_title=table_title
+                )
                 candidates.append(
                     CaptionLine(
                         page_number=page.page_number,
@@ -430,7 +441,11 @@ def check_pdf_captions(pdf_document: PdfDocument) -> list[AuditFinding]:
         if caption.context == "body" and not isinstance(caption, LogicalCaption):
             end = locate_page_caption_end(pages[caption.page_number], caption)
             if end is not None:
-                terminal_text = normalize_caption_text(end.lines[-1].text)
+                last_line = end.lines[-1]
+                terminal_text = normalize_caption_text(
+                    (last_line.text_with_separators or last_line.text)
+                    if caption.caption_type == "table" else last_line.text
+                )
                 end_is_resolved = end.resolved
                 end_lines = end.lines
                 spacing = check_page_caption_spacing(caption, end)
@@ -526,7 +541,7 @@ def check_pdf_captions(pdf_document: PdfDocument) -> list[AuditFinding]:
                     title_bbox=caption.title_bbox,
                     complete=(
                         title_issues == all_issues and end_is_resolved
-                        and (not end_lines or caption.caption_body.endswith(terminal_text))
+                        and (len(end_lines) <= 1 or caption.caption_body.endswith(terminal_text))
                     ),
                 )
                 finding = _caption_finding(

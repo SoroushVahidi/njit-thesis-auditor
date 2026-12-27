@@ -531,8 +531,8 @@ def _build_finding(record: dict):
     issue_type = ISSUE_TYPE_BY_SECTION[section_type]
     last_line = record["last_line"]
     first_line = record["first_line"]
-    previous_preview = sanitize_toc_list_entry_preview(last_line.text)
-    next_preview = sanitize_toc_list_entry_preview(first_line.text)
+    previous_preview = sanitize_toc_list_entry_preview(record["previous_entry"])
+    next_preview = sanitize_toc_list_entry_preview(record["next_entry"])
     gap_bbox = gap_bbox_between_boxes(last_line.bbox, first_line.bbox)
     local_single_line_pitch = record["local_single_line_pitch_pt"]
     details: dict[str, str] = {
@@ -545,6 +545,7 @@ def _build_finding(record: dict):
         "local_single_line_pitch_points": f"{local_single_line_pitch:.1f}",
         "gap_ratio": f"{record['normalized_ratio']:.2f}",
         "triage_tier": "high",
+        "confidence": "medium",
         "source_q_rule_ids": SOURCE_Q_RULE_IDS_BY_SECTION[section_type],
     }
     if previous_preview:
@@ -553,6 +554,13 @@ def _build_finding(record: dict):
         details["next_entry_preview"] = next_preview
     if gap_bbox is not None:
         details["bbox"] = format_bbox_detail(gap_bbox)
+    else:
+        # Overlapping glyph boxes leave no whitespace rectangle. Mark the two
+        # physical rows defining the measured gap.
+        details["bbox"] = format_bbox_detail(first_line.bbox)
+        details["highlight_bboxes"] = " | ".join(
+            format_bbox_detail(line.bbox) for line in (last_line, first_line)
+        )
     return AuditFinding(
         rule_id="P036",
         severity=Severity.WARNING,
