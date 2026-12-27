@@ -158,43 +158,46 @@ COVERAGE_AREAS: tuple[CoverageArea, ...] = (
             'Heading and "(Continued)" headings; chapter titles in all caps; level-2 '
             "titles in title case; clear level-3 Title Case violations; wrapped titles "
             "with a large gap between their lines; "
-            "indentation; leaders; right-aligned page numbers in order."
+            "isolated single-spaced gaps between comparable entries; indentation; leaders; "
+            "right-aligned page numbers in order."
         ),
         manual=(
             "Double spacing between entries, with wrapped titles fully single-spaced; "
             "ambiguous level-3 sentence case; level-4 and level-5 titles not listed; "
             "each page number matches the page where the section begins."
         ),
-        rule_ids=("P014", "P018", "P024", "P030", "P032", "P038", "P039", "P058", "P075"),
+        rule_ids=("P014", "P018", "P024", "P030", "P032", "P036", "P038", "P039", "P058", "P075"),
     ),
     CoverageArea(
         key="list_of_tables",
         title="List of Tables",
         status="partial",
         checked=(
-            'Title case; the word "Table" before each number; wrapped titles with a '
-            "large gap between their lines; leaders and page-number alignment."
+            "Title case; redundant Table labels beneath a Table column heading; wrapped titles "
+            "with a large gap between their lines; isolated single-spaced gaps between comparable "
+            "entries; leaders and page-number alignment."
         ),
         manual=(
             "Double spacing between entries, with wrapped titles fully single-spaced; "
             "each page number matches the page where the table begins."
         ),
-        rule_ids=("P018", "P024", "P032", "P055"),
+        rule_ids=("P018", "P024", "P032", "P036", "P055"),
     ),
     CoverageArea(
         key="list_of_figures",
         title="List of Figures",
         status="partial",
         checked=(
-            'The word "Figure" before each number; ending punctuation; clear Title Case '
-            "violations in descriptions that require sentence case."
+            "Redundant Figure labels beneath a Figure column heading; ending punctuation; "
+            "clear Title Case violations in descriptions that require sentence case; "
+            "isolated single-spaced gaps between comparable entries."
         ),
         manual=(
             "Check proper names, technical terms and mixed-case descriptions manually. "
             "Also check that figure part letters are consistently upper- or lowercase, and that "
             "entries are double-spaced with wrapped titles single-spaced."
         ),
-        rule_ids=("P024", "P040", "P055"),
+        rule_ids=("P024", "P036", "P040", "P055"),
     ),
     CoverageArea(
         key="spacing_paragraphs",

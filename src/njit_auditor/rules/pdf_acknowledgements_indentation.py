@@ -141,10 +141,9 @@ def check_pdf_acknowledgements_organization(document: PdfDocument) -> list[Audit
                 ),
             },
         )]
-    early_roles = {role for roles in categorized[:2] for role in roles}
-    if early_roles & {0, 1} and (categorized[:2] != [[0], [1]] or any(
-        len(roles) > 1 for roles in categorized[2:]
-    )):
+    # Missing role text may reflect extraction or a paragraph that uses only names.
+    # Offer a separation review only when the two opening roles occur together.
+    if any(0 in roles and 1 in roles for roles in categorized[:2]):
         return [AuditFinding(
             rule_id="P043",
             severity=Severity.WARNING,

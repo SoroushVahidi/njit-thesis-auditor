@@ -1,11 +1,10 @@
-"""Synthetic spacing capability must not bypass the real-positive reporting gate."""
+"""Inter-entry warnings require evidence of single and double spacing on the page."""
 
 import pytest
 from test_rules.test_r036_production_page_relative_spacing import _line, _make_doc
 
 from njit_auditor.rules.pdf_toc_list_entry_spacing import check_pdf_toc_list_entry_spacing
 from njit_auditor.rules.r036_production_page_relative_spacing import (
-    PRODUCTION_REPORTING_GATE,
     run_r036_production,
 )
 
@@ -28,12 +27,26 @@ def _spacing_doc(section="table_of_contents", tight_index=3, count=8, tight_pitc
 
 
 @pytest.mark.parametrize("section", ["table_of_contents", "list_of_tables", "list_of_figures"])
-def test_synthetic_positive_does_not_authorize_production_reporting(section):
+def test_font_height_fallback_alone_does_not_establish_single_spacing(section):
     doc = _spacing_doc(section)
-    # The diagnostic comparator can emit, but synthetic evidence cannot satisfy
-    # the real independently validated positive required by the production gate.
     findings, _ = run_r036_production(doc, reporting_gate="strong_multi_signal")
     assert findings
     assert all(f.rule_id == "P036" for f in findings)
-    assert PRODUCTION_REPORTING_GATE == "suppression_abstention_only"
     assert check_pdf_toc_list_entry_spacing(doc) == []
+
+@pytest.mark.parametrize("gap,neighbor,expected", [(14, 28, 1), (28, 28, 0), (14, 20, 0)])
+def test_wrapped_entry_with_two_measured_peer_gaps(gap, neighbor, expected):
+    doc = _make_doc({1: [
+        _line("1.1 First entry ......... 2", 150),
+        _line("1.2 Second entry with a long title", 178),
+        _line("continued on another line ......... 4", 192, x0=142),
+        _line("1.3 Third entry ......... 5", 192 + gap),
+        _line("1.4 Fourth entry ......... 7", 192 + gap + neighbor),
+    ]})
+    findings = check_pdf_toc_list_entry_spacing(doc)
+    assert len(findings) == expected
+    if expected:
+        finding, = findings
+        assert finding.details["entry_pair_index"] == "1"
+        assert finding.details["required_gap_points"] == "28.0"
+        assert finding.details["bbox"]

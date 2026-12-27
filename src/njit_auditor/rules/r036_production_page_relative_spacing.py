@@ -1,63 +1,12 @@
-"""Production page-relative R036/P036 suppression and abstention policy.
+"""Classify inter-entry spacing against the local page rhythm.
 
-This is the productionized form of the page-relative diagnostic work
-(``r036_page_relative_spacing_experiment.py``). It exists because the
-previous production rule -- a fixed ``1.6`` inter-entry-pitch-to-
-single-line-pitch ratio -- was contradicted by 24 Ester-confirmed false
-positives (12 Praneeth page-11 examples and 12 post-recovery examples from
-Muyeed, Philip, and Patrick) whose normalized ratios span 1.00 through
-1.56. The fixed ratio therefore cannot be a reliable production
-discriminator.
-
-Production semantics
---------------------
-
-Every eligible inter-entry gap is classified into exactly one of three
-outcomes. Only ``REPORT`` produces a student-facing finding; the other two
-emit nothing:
-
-``SUPPRESS``
-    The gap matches normal local page rhythm. Confident suppression: the
-    page-relative normality evidence is well supported (the page has enough
-    clean, structurally comparable gaps and the candidate is not materially
-    tighter than them).
-
-``ABSTAIN``
-    Context is unreliable and we refuse to decide: the page is too sparse to
-    model; the candidate's entries were reconstructed ambiguously (a
-    continuation line was reattached as an entry start); the candidate
-    touches an unreliable wrapped/reconstructed region whose neighbor
-    baseline is untrustworthy; or the comparison neighborhood is not
-    trustworthy. No finding is emitted and no absolute threshold is
-    fallen back on.
-
-``REPORT``
-    Reserved for exceptionally clear, multi-signal-confirmed cases. Because
-    no Ester-confirmed R036 *true positive* exists in the evaluation corpus,
-    this path is intentionally conservative and, in the selected production
-    design (see ``PRODUCTION_REPORTING_GATE``), disabled until a real true
-    positive is validated. The gate machinery is kept so that enabling
-    reporting later is a one-constant change, not a redesign.
-
-Confidence separation
----------------------
-
-Suppression confidence, abstention confidence, and reporting confidence are
-kept distinct: page-relative normality can be used *confidently* to
-suppress; structural/sparse uncertainty can be used *confidently* to
-abstain; positive reporting requires a *stronger* evidentiary gate than the
-diagnostic neighbor floor alone. Ambiguous candidates are never forced into
-``SUPPRESS`` or ``REPORT`` -- they ``ABSTAIN``.
-
-The fixed ``1.6`` constant (``MIN_INTER_ENTRY_GAP_RATIO`` in
-``pdf_toc_list_entry_spacing.py``) no longer controls production reporting.
-It is retained only for backward compatibility of imports and is documented
-as retired.
+Production reports a single-spaced peer gap when an observed wrap pitch
+and the gaps immediately before and after it corroborate the measurement.
 """
 
 from __future__ import annotations
 
-import contextlib
+import math
 from enum import Enum
 
 from njit_auditor.pdf_models import PdfDocument
@@ -99,23 +48,11 @@ CONTINUATION_INDENT_OFFSET_PT = 12.0
 WRAP_Y0_TOLERANCE_PT = 2.0
 
 # ---------------------------------------------------------------------------
-# Reporting gate.
-#
-# PRODUCTION_REPORTING_GATE selects the production reporting behavior:
-#   * "suppression_abstention_only"  -> Design 0: never report. The
-#     REPORT outcome is unreachable; the rule emits findings only if a real
-#     true positive is later validated and this is changed. This is the
-#     selected production design because there is no Ester-confirmed R036
-#     true positive, so positive-detection capability is unvalidated on
-#     real ground truth.
-#   * "strong_multi_signal"          -> Designs 1-3 comparator: report only
-#     when multiple independent signals agree (extreme local deviation AND
-#     page-tail confirmation AND two-sided clean neighbors AND an absolute
-#     sanity floor). Kept as the future extension point; not selected.
-PRODUCTION_REPORTING_GATE: str = "suppression_abstention_only"
-# Parameters for the "strong_multi_signal" gate (Designs 1-3). These are NOT
-# active under the selected gate; they are retained so enabling reporting
-# later is a one-line change to PRODUCTION_REPORTING_GATE.
+# Alternative policies remain available for reproducing historical evaluations.
+PRODUCTION_REPORTING_GATE = "measured_peer_spacing"
+# Relative tolerance for comparing baseline pitches from the same page.
+PITCH_TOLERANCE = 0.10
+
 STRONG_LOCAL_ANOMALY_FLOOR = 0.65
 STRONG_PAGE_TAIL_PERCENTILE = 0.05
 STRONG_MIN_TWO_SIDED_NEIGHBORS = 2
@@ -137,6 +74,7 @@ class AbstainReason(str, Enum):
 
 
 class ReportReason(str, Enum):
+    MEASURED_PEER_SPACING = "measured_peer_spacing"
     STRONG_MULTI_SIGNAL_ANOMALY = "strong_multi_signal_anomaly"
 
 
@@ -206,18 +144,16 @@ def _entry_text(entry: list) -> str:
 
 
 def _is_reconstructed_single_line_entry(
-    candidate: dict, page_number_column: float | None
+    section_type: str, first_x0: float, page_number_column: float
 ) -> bool:
     """A single-line LOF/LOT entry whose first visual line starts at the
     caption-continuation indent (right of the page's entry-number column) is
     a reassembly artifact: its true first line was detached by extraction and
     a continuation line was reattached as the entry start. Such entries make
     the measured gap a reconstruction artifact, so the policy abstains."""
-    if candidate["section_type"] not in {"list_of_figures", "list_of_tables"}:
+    if section_type not in {"list_of_figures", "list_of_tables"}:
         return False
-    if page_number_column is None:
-        return False
-    return candidate["previous_first_x0"] >= page_number_column + CONTINUATION_INDENT_OFFSET_PT
+    return first_x0 >= page_number_column + CONTINUATION_INDENT_OFFSET_PT
 
 
 def _clean_neighbor_pitches(
@@ -295,10 +231,38 @@ def _rank_percentile(values: list[float], value: float) -> float:
     return (midpoint_rank - 1) / (len(values) - 1)
 
 
+def _has_single_spaced_peer_gap(page_candidates: list[dict], index: int) -> bool:
+    """Require a measured wrap and a double-spaced peer gap on each side."""
+    if not 0 < index < len(page_candidates) - 1:
+        return False
+    previous, current, following = page_candidates[index - 1:index + 2]
+    pitch = current["local_single_line_pitch_pt"]
+    if not current["has_same_role_wrap"] or not math.isclose(
+        current["pitch_pt"], pitch, rel_tol=PITCH_TOLERANCE
+    ):
+        return False
+    level = current["previous_level"]
+    for offset, pair in enumerate((previous, current, following), start=-1):
+        if (
+            pair["entry_pair_index"] != current["entry_pair_index"] + offset
+            or level == "unknown"
+            or pair["previous_level"] != level
+            or pair["next_level"] != level
+            or pair["previous_entry_is_reconstructed"]
+            or pair["next_entry_is_reconstructed"]
+        ):
+            return False
+    return all(
+        math.isclose(pair["pitch_pt"], 2 * pitch, rel_tol=PITCH_TOLERANCE)
+        for pair in (previous, following)
+    )
+
+
 def _evaluate_candidate(
     candidate: dict,
     page_candidates: list[dict],
     index: int,
+    reporting_gate: str,
 ) -> CandidateOutcome:
     """Classify one candidate gap under the production policy."""
     page_gap_count = len(page_candidates)
@@ -314,6 +278,20 @@ def _evaluate_candidate(
             local_single_line_pitch_pt=candidate["local_single_line_pitch_pt"],
             normalized_ratio=candidate["normalized_ratio"],
             abstain_reason=AbstainReason.RECONSTRUCTION_UNCERTAINTY,
+            page_gap_count=page_gap_count,
+        )
+
+    if reporting_gate == "measured_peer_spacing" and _has_single_spaced_peer_gap(
+        page_candidates, index
+    ):
+        return CandidateOutcome(
+            ProductionOutcome.REPORT,
+            entry_pair_index=candidate["entry_pair_index"],
+            pitch_pt=candidate["pitch_pt"],
+            local_single_line_pitch_pt=candidate["local_single_line_pitch_pt"],
+            normalized_ratio=candidate["normalized_ratio"],
+            report_reason=ReportReason.MEASURED_PEER_SPACING,
+            clean_neighbor_count=2,
             page_gap_count=page_gap_count,
         )
 
@@ -363,9 +341,8 @@ def _evaluate_candidate(
         )
 
     # The candidate is materially tighter than its reliable local rhythm.
-    # Under the selected gate (Design 0) this still abstains: positive
-    # detection is unvalidated on real ground truth, so we do not report.
-    if PRODUCTION_REPORTING_GATE == "suppression_abstention_only":
+    # Only the historical comparator also reports without a measured wrap pitch.
+    if reporting_gate != "strong_multi_signal":
         return CandidateOutcome(
             ProductionOutcome.ABSTAIN,
             entry_pair_index=candidate["entry_pair_index"],
@@ -423,7 +400,10 @@ def _evaluate_candidate(
 
 
 def classify_r036_spacing_candidates(
-    pdf_document: PdfDocument, *, document_name: str = ""
+    pdf_document: PdfDocument,
+    *,
+    document_name: str = "",
+    reporting_gate: str = PRODUCTION_REPORTING_GATE,
 ) -> list[dict]:
     """Run the production page-relative R036 policy over every eligible gap.
 
@@ -474,6 +454,11 @@ def classify_r036_spacing_candidates(
                     "next_wraps": _wraps(next_entry),
                     "previous_first_x0": previous_entry[0].bbox.x0,
                     "previous_entry_line_count": len(previous_entry),
+                    "next_first_x0": next_entry[0].bbox.x0,
+                    "next_entry_line_count": len(next_entry),
+                    "has_same_role_wrap": bool(
+                        heading_pitches if prev_level == "toc_level_1" else entry_pitches
+                    ),
                     "last_line": last_line,
                     "first_line": first_line,
                     "pitch_pt": pitch_pt,
@@ -494,12 +479,19 @@ def classify_r036_spacing_candidates(
             candidate["previous_entry_is_reconstructed"] = (
                 candidate["previous_entry_line_count"] == 1
                 and _is_reconstructed_single_line_entry(
-                    candidate, page_number_column
+                    context.page_type, candidate["previous_first_x0"], page_number_column
+                )
+            )
+
+            candidate["next_entry_is_reconstructed"] = (
+                candidate["next_entry_line_count"] == 1
+                and _is_reconstructed_single_line_entry(
+                    context.page_type, candidate["next_first_x0"], page_number_column
                 )
             )
 
         for index, candidate in enumerate(page_candidates):
-            outcome = _evaluate_candidate(candidate, page_candidates, index)
+            outcome = _evaluate_candidate(candidate, page_candidates, index, reporting_gate)
             records.append({**candidate, "outcome": outcome})
     return records
 
@@ -512,17 +504,11 @@ def run_r036_production(
     """Produce production R036 findings under the page-relative policy.
 
     Returns ``(findings, records)`` where ``records`` is the full
-    per-candidate classification (for tests/diagnostics) and ``findings``
-    contains one ``AuditFinding`` per ``REPORT`` outcome. Under the selected
-    ``suppression_abstention_only`` gate, ``findings`` is empty.
-
-    ``reporting_gate`` optionally overrides the module-level gate for a
-    single call (used by the design-comparison evaluation); it is restored
-    afterward.
+    per-candidate classification and findings contains one item per report.
     """
-    gate = reporting_gate if reporting_gate is not None else PRODUCTION_REPORTING_GATE
-    with _gate_override(gate):
-        records = classify_r036_spacing_candidates(pdf_document)
+    records = classify_r036_spacing_candidates(
+        pdf_document, reporting_gate=reporting_gate or PRODUCTION_REPORTING_GATE
+    )
 
     findings = [
         _build_finding(record)
@@ -530,21 +516,6 @@ def run_r036_production(
         if record["outcome"].outcome is ProductionOutcome.REPORT
     ]
     return findings, records
-
-
-@contextlib.contextmanager
-def _gate_override(gate: str):
-    """Temporarily set ``PRODUCTION_REPORTING_GATE`` for the duration of the
-    block, restoring the previous value on exit. Module-global mutation is
-    confined to this helper so the decision core stays pure."""
-    import njit_auditor.rules.r036_production_page_relative_spacing as self_module
-
-    previous = self_module.PRODUCTION_REPORTING_GATE
-    self_module.PRODUCTION_REPORTING_GATE = gate
-    try:
-        yield
-    finally:
-        self_module.PRODUCTION_REPORTING_GATE = previous
 
 
 def _build_finding(record: dict):
