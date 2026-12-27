@@ -352,9 +352,8 @@ _RULE_TEXT_OVERRIDES: dict[str, dict[str, str]] = {
     },
     "P043": {
         "question": (
-            "Does the Acknowledgements page follow the correct paragraph "
-            "indentation style: first paragraph flush-left and subsequent "
-            "paragraphs indented?"
+            "Do the Acknowledgments paragraphs use the expected indents and "
+            "organize thanks by recipient?"
         ),
         "rule_definition": (
             "Detects the Acknowledgements page and extracts its body "
@@ -371,8 +370,8 @@ _RULE_TEXT_OVERRIDES: dict[str, dict[str, str]] = {
         ),
         "remediation": (
             "Remove any first-line indent from the first Acknowledgements "
-            "paragraph, and apply a first-line indent to each subsequent "
-            "Acknowledgements paragraph."
+            "paragraph and indent subsequent paragraphs. Thank the advisor and committee "
+            "in separate opening paragraphs, followed by other recipients as applicable."
         ),
     },
     "P044": {

@@ -372,6 +372,7 @@ def check_pdf_toc_leader_consistency(pdf_document: PdfDocument) -> list[AuditFin
                 row.title_right, terminal.bbox.y0, row.folio_left, terminal.bbox.y1,
             ))
             anchor["highlight_scope"] = "leader_region"
+        anchor["destination_folio"] = str(missing_entry.page_number_token)
         fix = (
             f"Check the space before folio {missing_entry.page_number_token} in TOC entry "
             f"{missing_index + 1}. Match neighboring leaders where a leader fits."

@@ -66,3 +66,15 @@ def test_numeral_between_hanging_rows_is_not_a_destination_folio():
     rows.insert(-1, _line(270, ("more of the same hanging caption", 149, 473)))
     finding, = _p018(_doc(rows), MISSING)
     assert finding.details["affected_entry_count"] == "1"
+
+
+@pytest.mark.parametrize("terminal", ["completes the description.", "the value equals"])
+def test_last_wrapped_figure_with_a_number_under_the_title(terminal):
+    rows = _example(tail=terminal)[:-2] + [_line(247, ("48", 250, 262))]
+    document = _doc(rows)
+    if terminal.endswith("."):
+        assert not _p018(document, MISSING)
+        warning, = _p018(document, MISALIGNED)
+        assert warning.details["bbox"] == format_bbox_detail(rows[-1].bbox)
+    else:
+        assert _p018(document, MISSING)

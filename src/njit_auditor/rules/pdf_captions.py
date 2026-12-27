@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 
 from njit_auditor.models import AuditFinding, Severity
+from njit_auditor.pdf_layout import open_pdf_source
 from njit_auditor.pdf_models import BBox, PdfDocument, PdfPage, PdfTextLine, format_bbox_detail
 from njit_auditor.rules.pdf_headings import normalize_heading_text
 from njit_auditor.rules.pdf_page_numbers import PAGE_NUM_RE
@@ -343,6 +344,32 @@ def _likely_sentence_case_issue(caption_body: str) -> bool:
     return (capitalized_count / len(later_words)) >= 0.6
 
 
+def _sentence_case_targets(
+    document: PdfDocument, page: PdfPage, caption: CaptionLine,
+) -> list[str]:
+    """Locate example title-cased words inside the measured figure description."""
+    box = caption.title_bbox
+    words = WORD_RE.findall(caption.caption_body)
+    if box is None or not words:
+        return []
+    candidates = {w for w in words[1:] if len(w) > 2 and w.istitle()}
+    try:
+        with open_pdf_source(document.pdf_source) as source:
+            index = page.original_page_index
+            pdf_page = source[index if index is not None else page.page_number - 1]
+            source_words = pdf_page.get_text("words")
+    except (OSError, RuntimeError, ValueError, IndexError):
+        return []
+    targets = []
+    for x0, y0, x1, y1, text, *_ in source_words:
+        if not (box.x0 <= (x0 + x1) / 2 <= box.x1 and box.y0 <= (y0 + y1) / 2 <= box.y1):
+            continue
+        word = text.strip(".,:;()")
+        if word in candidates and word != words[0]:
+            targets.append(format_bbox_detail((x0, y0, x1, y1)))
+    return targets[:12]
+
+
 def detect_caption_lines(pdf_document: PdfDocument) -> list[CaptionLine]:
     """Detect figure/table caption-like lines and attach context."""
 
@@ -557,7 +584,10 @@ def check_pdf_captions(pdf_document: PdfDocument) -> list[AuditFinding]:
                     title_bbox=caption.title_bbox,
                     complete=(
                         title_issues == all_issues and end_is_resolved
-                        and (not end_lines or caption.caption_body.endswith(terminal_text))
+                        and (not end_lines or caption.caption_body.endswith(terminal_text)
+                             or (len(end_lines) == 1 and caption.raw_text.endswith(
+                                 caption.caption_body
+                             )))
                     ),
                 )
                 finding = _caption_finding(
@@ -579,9 +609,12 @@ def check_pdf_captions(pdf_document: PdfDocument) -> list[AuditFinding]:
         if issue_type is None:
             continue
 
-        findings.append(
-            _caption_finding(caption, issue_type, confidence, message, end_lines=end_lines)
-        )
+        finding = _caption_finding(caption, issue_type, confidence, message, end_lines=end_lines)
+        if issue_type == "possible_sentence_case_issue":
+            boxes = _sentence_case_targets(pdf_document, pages[caption.page_number], caption)
+            if boxes:
+                finding.details.update(bbox=boxes[0], highlight_bboxes=" | ".join(boxes))
+        findings.append(finding)
 
     from njit_auditor.pdf_table_continuations import recognize_table_continuations
 

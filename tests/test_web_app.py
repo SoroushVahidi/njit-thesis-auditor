@@ -5233,6 +5233,12 @@ def test_p075_leader_advice_across_reports(
     if leader_issue:
         (raw_index, raw_leader), = leaders
         (card,) = [item for item in job.findings if item["rule_id"] == "P075"]
+        if leader_issue == "toc_missing_leader_style":
+            details = raw_leader["details"]
+            actions[leader_issue] = (
+                f"Check the space before folio {details['destination_folio']} in TOC entry "
+                f"{int(details['entry_index']) + 1}. Match neighboring leaders where a leader fits."
+            )
         assert raw_leader["details"]["suggested_fix"] == actions[leader_issue]
         assert card["finding_id"] == f"f{raw_index}"
         assert card["page"] == raw_leader["page"]

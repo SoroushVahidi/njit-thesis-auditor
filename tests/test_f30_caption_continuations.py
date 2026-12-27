@@ -71,7 +71,7 @@ def missing(doc: PdfDocument) -> list:
             if f.details.get("issue_type") == "missing_terminal_punctuation"]
 
 
-def test_one_page_forward_is_logical_not_a_violation(tmp_path: Path) -> None:
+def test_split_description_offers_review_with_both_pages(tmp_path: Path) -> None:
     _, doc = render_caption(tmp_path)
     assert len(detect_caption_lines(doc)) == 1
     assert not detect_caption_lines(doc)[0].caption_body.endswith(".")
@@ -80,7 +80,10 @@ def test_one_page_forward_is_logical_not_a_violation(tmp_path: Path) -> None:
     references = [(f.page_number, f.document_page_label) for f in caption.fragments]
     assert references == [(1, "10"), (2, "11")]
     assert caption.page_number == 1  # preserve the original figure identity
-    assert check_pdf_captions(doc) == []  # a page crossing is not itself a warning
+    notice, = check_pdf_captions(doc)
+    assert notice.details["issue_type"] == "figure_description_spans_pages"
+    assert notice.details["caption_start_page"] == "1" and notice.details["caption_end_page"] == "2"
+    assert "where possible" in notice.details["suggested_fix"]
 
 
 @pytest.mark.parametrize("code", ["7XYZ).", "1234)."])
@@ -89,7 +92,9 @@ def test_code_leading_one_line_continuation(tmp_path: Path, code: str) -> None:
         "Figure 1.1 Synthetic observation from station (code:",
     ], tail=[code])
     assert len(logical(doc)) == 1
-    assert check_pdf_captions(doc) == []
+    assert [f.details["issue_type"] for f in check_pdf_captions(doc)] == [
+        "figure_description_spans_pages"
+    ]
 
 
 def test_eight_line_continuation_stops_before_prose(tmp_path: Path) -> None:

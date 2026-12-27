@@ -619,6 +619,18 @@ _EXPLANATION_TEMPLATES: dict[tuple[str, str], str] = {
         "The highlighted caption lines appear widely spaced. Apply single line spacing "
         "within the figure description or table title, then check the exported PDF."
     ),
+    ("P017", "figure_description_spans_pages"): (
+        "The figure description continues across a page break."
+    ),
+    ("P017", "table_notes_continue_separately"): (
+        "The table notes continue below a repeated header on the next page."
+    ),
+    ("P018", "toc_references_named_bibliography"): (
+        "The Table of Contents calls the references section Bibliography."
+    ),
+    ("P064", "references_heading_named_bibliography"): (
+        "The section is recognizable as a list of references and is headed Bibliography."
+    ),
     ("P017", "possible_sentence_case_issue"): (
         "A caption on this page appears to use Title Case where sentence case may "
         "be expected. Review caption capitalization against NJIT guidance."

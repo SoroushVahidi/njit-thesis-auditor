@@ -2599,6 +2599,8 @@ def _p014_issue_type_label(heading: str, failed_labels: list[str]) -> str:
     subject = (display_name or "Front-matter") + " heading"
     if len(failed_labels) == 1:
         return f"{subject} should be {failed_labels[0]}"
+    if failed_labels:
+        return f"{subject} should be {', '.join(failed_labels)}"
     return f"{subject} formatting"
 
 

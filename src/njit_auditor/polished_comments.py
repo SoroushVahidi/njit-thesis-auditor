@@ -67,6 +67,18 @@ _P037_SECTION_KEY_LABELS: dict[str, str] = {
 }
 
 _ISSUE_TEMPLATES: dict[tuple[str, str], str] = {
+    ("P017", "figure_description_spans_pages"): (
+        "The figure description continues across a page break."
+    ),
+    ("P017", "table_notes_continue_separately"): (
+        "The table notes continue below a repeated header on the next page."
+    ),
+    ("P018", "toc_references_named_bibliography"): (
+        "The Table of Contents calls the references section Bibliography."
+    ),
+    ("P064", "references_heading_named_bibliography"): (
+        "The section is recognizable as a list of references and is headed Bibliography."
+    ),
     ("P011", "margin_boundary_violation"): (
         "Text on page {page} is not contained entirely within the required {side}. "
         "NJIT requires: left margin 1.5 inches; top, bottom, and right margins 1 inch. "
@@ -862,6 +874,18 @@ _REMEDIATION_OVERRIDES: dict[str, str] = {
 # that do not apply here. An empty string means "this finding's comment body
 # already states the complete fix; do not append anything else."
 _ISSUE_REMEDIATION_OVERRIDES: dict[tuple[str, str], str] = {
+    ("P017", "figure_description_spans_pages"): (
+        "Check the page break and keep the figure with its full description where possible."
+    ),
+    ("P017", "table_notes_continue_separately"): (
+        "Check that readers can identify which table the continued notes describe."
+    ),
+    ("P018", "toc_references_named_bibliography"): (
+        "Use REFERENCES for the contents entry and section heading."
+    ),
+    ("P064", "references_heading_named_bibliography"): (
+        "Use REFERENCES for the section heading and update the Table of Contents."
+    ),
     ("P030", "missing_symbols_continued_heading"): (
         "Add LIST OF SYMBOLS (Continued) above the symbol entries on this page."
     ),

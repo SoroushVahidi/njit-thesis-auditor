@@ -194,6 +194,10 @@ _ISSUE_TYPE_LABELS: dict[str, str] = {
     "excessive_caption_line_spacing": "Wide internal caption spacing",
     "unexpected_terminal_period": "Unexpected terminal period in caption",
     "missing_terminal_punctuation": "Missing terminal punctuation in caption",
+    "figure_description_spans_pages": "Figure description continues on another page",
+    "table_notes_continue_separately": "Table notes continue on another page",
+    "toc_references_named_bibliography": "References entry name",
+    "references_heading_named_bibliography": "References section name",
     "possible_sentence_case_issue": "Possible sentence case issue",
     "possible_title_case_issue": "Possible title case issue",
 }
@@ -667,6 +671,18 @@ _RULE_ISSUE_EXPLANATIONS: dict[tuple[str, str], str] = {
         "The distances between lines within this wrapped figure description or table title "
         "appear greater than typical single spacing. Apply single line spacing to the "
         "highlighted lines."
+    ),
+    ("P017", "figure_description_spans_pages"): (
+        "The figure description continues across a page break."
+    ),
+    ("P017", "table_notes_continue_separately"): (
+        "The table notes continue below a repeated header on the next page."
+    ),
+    ("P018", "toc_references_named_bibliography"): (
+        "The Table of Contents calls the references section Bibliography."
+    ),
+    ("P064", "references_heading_named_bibliography"): (
+        "The section is recognizable as a list of references and is headed Bibliography."
     ),
     ("P017", "possible_sentence_case_issue"): (
         "This means a caption appears to use Title Case where sentence case may "

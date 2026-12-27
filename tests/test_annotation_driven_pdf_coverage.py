@@ -244,6 +244,8 @@ def test_citation_controls_preserve_styles_and_last_lines(
           "I thank my committee for their careful review."), None),
         (("I thank my advisor for guidance. I joined my committee at the workshop.",
           "I thank my committee for their careful review."), None),
+        (("I thank my advisor, who taught the course, and my committee.",
+          "I thank my family for encouragement."), "acknowledgements_group_order_review"),
         (("I thank my advisor who chaired my committee.",
           "I thank my committee for reviewing the manuscript."), None),
         (("I thank my advisor because my committee suggested the project.",
@@ -373,3 +375,33 @@ def test_web_pdf_and_desktop_export_share_actionable_advice(
         hosted_text = " ".join(" ".join(page.get_text().split()) for page in hosted)
         assert "Keep the 'Table' heading and entry numbers" in hosted_text
         assert [page.get_text() for page in hosted] == [page.get_text() for page in offline]
+
+
+@pytest.mark.parametrize("heading", ["BIBLIOGRAPHY", "REFERENCES"])
+def test_references_name_in_contents_and_section(heading: str) -> None:
+    with fitz.open() as document:
+        contents = document.new_page()
+        contents.insert_text((210, 85), "TABLE OF CONTENTS")
+        for y, label, folio in [(120, "Chapter", "Page"), (152, "1 INTRODUCTION", "1"),
+                                (182, heading, "7")]:
+            contents.insert_text((108, y), label)
+            contents.insert_text((512, y), folio)
+        for index in range(6):
+            page = document.new_page()
+            page.insert_text((108, 90), "CHAPTER 1 INTRODUCTION" if not index else "Measurements")
+        document.new_page().insert_text((220, 82), heading)
+        errors: list[str] = []
+        findings = run_pdf_audit_full(document.tobytes(), check_failures=errors)
+    assert not errors
+    names = {(f.page, f.details.get("issue_type")) for f in findings
+             if "bibliography" in f.details.get("issue_type", "")}
+    assert names == ({
+        (1, "toc_references_named_bibliography"), (8, "references_heading_named_bibliography"),
+    } if heading == "BIBLIOGRAPHY" else set())
+
+
+def test_spacing_explanation_uses_the_required_pitch() -> None:
+    from njit_auditor.finding_explanations import _p036_spacing_explanation
+
+    details = {"gap_points": "14.0", "required_gap_points": "28.0", "gap_ratio": "1.00"}
+    assert "0.50x the expected spacing" in _p036_spacing_explanation(details, page=2)
