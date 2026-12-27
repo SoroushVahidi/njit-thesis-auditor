@@ -90,6 +90,25 @@ _ACKNOWLEDGEMENT_ROLES = (
 )
 
 
+def _opening_roles(text: str) -> list[int]:
+    """Only the opening expression of thanks identifies the paragraph's recipients."""
+    opening = re.split(
+        r"(?<=[.!?])\s+(?=[A-Z])|\b(?:because|although|even though|or else|whereas)\b",
+        text, maxsplit=1,
+    )[0]
+    if not re.search(
+        r"\b(?:thank(?:s|ed)?|grateful|gratitude|appreciat(?:e|ion|ive)|"
+        r"acknowledg(?:e|ing)|indebted|funded by)\b|^\s*(?:advis[eo]r|committee)\s*:",
+        opening, re.IGNORECASE,
+    ):
+        return []
+    roles = [index for index, (_, pattern) in enumerate(_ACKNOWLEDGEMENT_ROLES)
+             if re.search(pattern, opening, re.IGNORECASE)]
+    # A named recipient can be thanked for providing technical or financial support.
+    recipients = [index for index in roles if index in {0, 1, 4}]
+    return recipients or roles
+
+
 def check_pdf_acknowledgements_organization(document: PdfDocument) -> list[AuditFinding]:
     """Check clearly identified groups without classifying people from their names."""
     result = find_gate_heading_page_and_y(document, _HEADING_LABEL)
@@ -115,24 +134,11 @@ def check_pdf_acknowledgements_organization(document: PdfDocument) -> list[Audit
     categorized: list[list[int]] = []
     for paragraph in paragraphs:
         text = " ".join(line.text_with_separators or line.text for line in paragraph)
-        # Narrative references to a role do not identify a group being thanked.
-        clauses = re.split(r"(?<=[.!?])\s+(?=[A-Z])", text)
-        text = " ".join(
-            clause for clause in clauses
-            if re.search(
-                r"\b(?:thank(?:s|ed)?|grateful|gratitude|appreciat(?:e|ion|ive)|"
-                r"acknowledge|indebted|funded by)\b|^\s*(?:advis[eo]r|committee)\s*:",
-                clause, re.IGNORECASE,
-            )
-        )
-        categorized.append([
-            index for index, (_, pattern) in enumerate(_ACKNOWLEDGEMENT_ROLES)
-            if re.search(pattern, text, re.IGNORECASE)
-        ])
+        categorized.append(_opening_roles(text))
     singleton = [(index, roles[0]) for index, roles in enumerate(categorized) if len(roles) == 1]
     order_violation = next(
         (index for (_, previous), (index, later) in zip(singleton, singleton[1:])
-         if previous > later),
+         if previous > later and {previous, later} != {2, 3}),
         None,
     )
     if order_violation is not None:
