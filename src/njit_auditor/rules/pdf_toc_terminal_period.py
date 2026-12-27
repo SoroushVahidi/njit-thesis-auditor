@@ -23,6 +23,7 @@ from functools import cache, partial
 import pymupdf as fitz
 
 from njit_auditor.models import AuditFinding, Severity
+from njit_auditor.pdf_layout import open_pdf_source
 from njit_auditor.pdf_models import BBox, PdfDocument, PdfPage, PdfTextSpan, format_bbox_detail
 from njit_auditor.rules.pdf_toc_alignment import (
     LEADER_GAP_JITTER_EM,
@@ -254,11 +255,11 @@ def _visible_source_runs(page: fitz.Page) -> _SourceRuns:
     ]
 
 
-def _read_source_runs(path: str, page_index: int) -> _SourceRuns:
+def _read_source_runs(path: str | bytes, page_index: int) -> _SourceRuns:
     # Read only when peer geometry conflicts with title attachment. A layout
     # built in memory or a PDF that cannot be reopened has no run evidence.
     try:
-        with fitz.open(path) as pdf:
+        with open_pdf_source(path) as pdf:
             if not 0 <= page_index < len(pdf):
                 return []
             page = pdf[page_index]
@@ -481,7 +482,7 @@ def check_pdf_toc_terminal_period(pdf_document: PdfDocument) -> list[AuditFindin
         page_index = context.page.original_page_index
         if page_index is None:
             page_index = context.page.page_number - 1
-        source_runs = cache(partial(_read_source_runs, pdf_document.path, page_index))
+        source_runs = cache(partial(_read_source_runs, pdf_document.pdf_source, page_index))
         page_findings = _check_toc_terminal_period_page(context, entries, entry_offset, source_runs)
         findings.extend(page_findings)
         entry_offset += len(entries)

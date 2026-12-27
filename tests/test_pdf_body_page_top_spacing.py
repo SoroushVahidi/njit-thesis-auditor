@@ -93,6 +93,7 @@ def test_reports_only_a_confirmed_blank_line(tmp_path: Path, case: str) -> None:
     assert finding.details["body_line_pitch_pt"] == "26.0"
     assert finding.details["bbox"].startswith("108.0,")
     assert results[-1] == finding
+    assert run_pdf_audit_full(path.read_bytes()) == results
 
 
 @pytest.mark.parametrize("case", [

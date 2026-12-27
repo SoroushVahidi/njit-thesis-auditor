@@ -10,6 +10,7 @@ import pymupdf
 
 from njit_auditor.digital_commons_wrapper import page_identity
 from njit_auditor.models import AuditFinding, Severity
+from njit_auditor.pdf_layout import open_pdf_source
 from njit_auditor.pdf_models import PdfDocument, PdfPage, PdfTextLine, format_bbox_detail
 from njit_auditor.rules.pdf_captions import CAPTION_START_RE, normalize_caption_candidate_text
 from njit_auditor.rules.pdf_headings import find_body_start_page
@@ -273,7 +274,7 @@ def check_pdf_body_page_top_spacing(pdf_doc: PdfDocument) -> list[AuditFinding]:
     if not candidates:
         return []
     try:
-        source = pymupdf.open(pdf_doc.path)
+        source = open_pdf_source(pdf_doc.pdf_source)
     except (OSError, RuntimeError, ValueError):
         return []
     findings = []
