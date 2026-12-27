@@ -1052,6 +1052,10 @@ _ISSUE_REMEDIATION_OVERRIDES: dict[tuple[str, str], str] = {
     ("P064", "references_entry_spacing_inconsistent"): (
         "Use consistent double spacing between consecutive reference entries."
     ),
+    ("P067", "biosketch_publication_order_suspicious"): (
+        "Check the publication years and, if needed, list the publications and presentations "
+        "from most recent to oldest."
+    ),
     ("P068", "approval_page_advisor_role_label_missing"): "",
     ("P068", "approval_page_signature_blocks_sparse"): "",
     ("P075", "toc_missing_leader_style"): (
@@ -1766,9 +1770,7 @@ def _p067_publication_order_comment(*, page: int | None, details: dict[str, str]
         f"Sketch page (page {page_label}) may not be listed from most recent to "
         f"oldest: the comparable entry years found (in listed order) run from "
         f"{first_year} to {last_year}, with {inversion_count} {place_noun} where a "
-        "later-listed entry's year is more recent than the entry just before it. "
-        "Reorder publication and presentation entries in the Biographical Sketch "
-        "from most recent to oldest."
+        "later-listed entry's year is more recent than the entry just before it."
     )
 
 
@@ -2385,7 +2387,7 @@ def resolve_suggested_fix_for_display(
         and cleaned in {_P075_GENERIC_LEADER_FIX, _remediation_by_rule().get(rule_id)}
     ):
         return _resolve_remediation(rule_id, issue_type)
-    if rule_id in {"P027", "P065"} and cleaned == _remediation_by_rule().get(rule_id):
+    if rule_id in {"P027", "P065", "P067"} and cleaned == _remediation_by_rule().get(rule_id):
         # Older reports may already contain the combined catalog wording.
         return _resolve_remediation(rule_id, issue_type)
     if cleaned:

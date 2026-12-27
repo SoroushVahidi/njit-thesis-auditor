@@ -590,6 +590,22 @@ def test_p067_comment_describes_year_inversion_direction() -> None:
     assert "was flagged by an automated check" not in comment
 
 
+def test_publication_order_advice_preserves_specifics_and_finishes_the_instruction() -> None:
+    rule = "P067"
+    issue = "biosketch_publication_order_suspicious"
+    legacy = (
+        "Reorder publication and presentation entries in the Biographical Sketch from most "
+        "recent to oldest. Manual review may still be needed for citation style, authorship, "
+        "title correctness, venue..."
+    )
+    advice = resolve_suggested_fix_for_display(rule, issue)
+    assert advice.startswith("Check the publication years")
+    assert advice.endswith("most recent to oldest.")
+    assert resolve_suggested_fix_for_display(rule, issue, existing=legacy) == advice
+    specific = "Check the two entries spanning the same year."
+    assert resolve_suggested_fix_for_display(rule, issue, existing=specific) == specific
+
+
 def test_p067_uses_top_level_page_when_details_have_no_page_key() -> None:
     # P067's details dict never has a "page"/"page_number" key (unlike most
     # other detectors); the page must still come through via the finding's
