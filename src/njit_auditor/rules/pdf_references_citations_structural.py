@@ -66,8 +66,9 @@ import re
 import statistics
 
 from njit_auditor.models import AuditFinding, Severity
+from njit_auditor.pdf_layout import open_pdf_source
 from njit_auditor.pdf_models import BBox, PdfDocument, PdfPage, PdfTextLine, format_bbox_detail
-from njit_auditor.rules.pdf_citation_dates import repeated_publication_date_row
+from njit_auditor.rules.pdf_citation_dates import repeated_publication_date
 from njit_auditor.rules.pdf_indentation import group_lines_into_paragraphs
 
 # ---------------------------------------------------------------------------
@@ -1088,30 +1089,45 @@ def _check_reference_dates_and_alignment(
         entries, _ = _anchored_entries(_reference_rows(page, heading_page))
         if not entries:
             continue
-        date_rows = [
-            entry[duplicate]
-            for entry in entries
-            if (duplicate := repeated_publication_date_row([row.text for row in entry])) is not None
-        ]
-        if date_rows:
+        for index, entry in enumerate(entries):
+            duplicate = repeated_publication_date([row.text for row in entry])
+            if duplicate is None:
+                continue
+            marker = _NUMBERED_ENTRY_RE.match(entry[0].text)
+            label = (next(value for value in marker.groups() if value)
+                     if marker else f"{index + 1} on this page")
+            boxes: list[str] = []
+            try:
+                with open_pdf_source(document.pdf_source) as source:
+                    physical = page.original_page_index
+                    pdf_page = source[physical if physical is not None else page.page_number - 1]
+                    for row_index, fragment in duplicate.fragments:
+                        row_box = entry[row_index].bbox
+                        hits = [rect for rect in pdf_page.search_for(fragment)
+                                if abs(rect.y0 - row_box.y0) < 3
+                                and rect.x0 >= row_box.x0 - 1 and rect.x1 <= row_box.x1 + 1]
+                        if len(hits) == 1:
+                            boxes.append(format_bbox_detail(tuple(hits[0])))
+            except (OSError, ValueError, RuntimeError, IndexError):
+                pass
+            details = {
+                "issue_type": "references_publication_date_repeated",
+                "entry_index": str(index),
+                "affected_entry_count": "1",
+                "confidence": "high",
+                "suggested_fix": (
+                    f"In reference {label}, keep {duplicate.date} after the authors. "
+                    "Remove the second publication date from the venue details."
+                ),
+            }
+            if boxes:
+                details.update(bbox=boxes[0], highlight_bboxes=" | ".join(boxes))
             findings.append(AuditFinding(
                 rule_id=_RULE_ID,
                 severity=Severity.WARNING,
                 page=page.page_number,
-                message="ACM-style references on this page repeat a publication year.",
-                details={
-                    "issue_type": "references_publication_date_repeated",
-                    "bbox": format_bbox_detail(date_rows[0].bbox),
-                    "highlight_bboxes": " | ".join(
-                        format_bbox_detail(row.bbox) for row in date_rows
-                    ),
-                    "affected_entry_count": str(len(date_rows)),
-                    "confidence": "high",
-                    "suggested_fix": (
-                        "Keep the ACM date after the author. Remove the repeated venue year. "
-                        "Keep distinct dates and needed date precision."
-                    ),
-                },
+                message=f"Reference {label} repeats the publication date {duplicate.date}.",
+                details=details,
             ))
         if body_margin is not None:
             alignment = _check_reference_alignment(page, entries, body_margin)
@@ -1175,6 +1191,18 @@ def check_pdf_references_citations_structural(
     # gates abstain, preserve any compliance findings already supported by
     # reliable anchored-entry evidence.
     findings = _check_spacing_pattern(section_pages, heading_page, heading_kw)
+    if heading_kw == "BIBLIOGRAPHY":
+        heading = _page_heading(section_pages[0])
+        if heading is not None:
+            findings.append(AuditFinding(
+                rule_id=_RULE_ID, severity=Severity.WARNING, page=heading_page,
+                message="The references section is headed BIBLIOGRAPHY.",
+                details={
+                    "issue_type": "references_heading_named_bibliography",
+                    "bbox": format_bbox_detail(heading[0].bbox),
+                    "suggested_fix": "Use REFERENCES here and in the Table of Contents.",
+                },
+            ))
     findings.extend(_check_reference_dates_and_alignment(
         pdf_doc, section_pages, heading_page, body_start
     ))

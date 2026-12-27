@@ -40,14 +40,13 @@ from njit_auditor.rules.pdf_toc_alignment import (
 
 MIN_ENTRY_TEXT_LEN = 10
 
-_FIGURE_PREFIX_RE = re.compile(
-    r"^figure\s+([a-z][.\-]\d+(?:[.\-]\d+)*|[0-9ivxlcdm]+(?:[.\-][0-9ivxlcdm]+)*)",
-    re.IGNORECASE,
+_ROMAN_NUMBER = r"(?-i:[IVXLCDM]+|[ivxlcdm]+)"
+_ENTRY_NUMBER = (
+    rf"([a-z][.\-]\d+(?:[.\-]\d+)*|(?:\d+|{_ROMAN_NUMBER})(?:[.\-](?:\d+|{_ROMAN_NUMBER}))*)"
+    r"(?=\s|[.):]|$)"
 )
-_TABLE_PREFIX_RE = re.compile(
-    r"^table\s+([a-z][.\-]\d+(?:[.\-]\d+)*|[0-9ivxlcdm]+(?:[.\-][0-9ivxlcdm]+)*)",
-    re.IGNORECASE,
-)
+_FIGURE_PREFIX_RE = re.compile(r"^figure\s+" + _ENTRY_NUMBER, re.IGNORECASE)
+_TABLE_PREFIX_RE = re.compile(r"^table\s+" + _ENTRY_NUMBER, re.IGNORECASE)
 _NUMERIC_PREFIX_RE = re.compile(
     r"^(?:[a-z][.\-]\d+(?:[.\-]\d+)*(?=\s|[.):]|(?-i:[A-Z])|$)|"
     r"\d+(?:[.\-]\d+)*(?=\s|[.):]|(?-i:[A-Z])|$)|"
@@ -241,10 +240,10 @@ def _check_lof_entry_type_page(
 
 def _check_repeated_list_label(
     context: TocPageContext, entries: list[TocEntryLine]
-) -> AuditFinding | None:
+) -> list[AuditFinding]:
     header = list_number_column_header(context, entries)
     if header is None:
-        return None
+        return []
     is_table = context.page_type == "list_of_tables"
     label = "Table" if is_table else "Figure"
     prefix = _TABLE_PREFIX_RE if is_table else _FIGURE_PREFIX_RE
@@ -255,8 +254,15 @@ def _check_repeated_list_label(
         and abs(entry.indent_x - header.bbox.x0) <= 12
         and prefix.match(entry.cleaned_text)
     ]
-    if not repeated:
-        return None
+    # Bound each finding so every coordinate survives report serialization.
+    return [_repeated_label_group(context, label, repeated[start:start + 24])
+            for start in range(0, len(repeated), 24)]
+
+
+def _repeated_label_group(
+    context: TocPageContext, label: str, repeated: list[tuple[TocEntryLine, BBox | None]]
+) -> AuditFinding:
+    is_table = context.page_type == "list_of_tables"
     first_entry, first_word = repeated[0]
     boxes = [box for _, box in repeated if box is not None]
     return AuditFinding(
@@ -353,9 +359,7 @@ def check_pdf_lot_lof_entry_type(pdf_document: PdfDocument) -> list[AuditFinding
             entry = entries[int(finding.details["entry_index"]) - entry_offset]
             finding.details.update(_entry_evidence(context, entry))
         findings.extend(page_findings)
-        repeated_label = _check_repeated_list_label(context, entries)
-        if repeated_label is not None:
-            findings.append(repeated_label)
+        findings.extend(_check_repeated_list_label(context, entries))
         entry_offset += len(entries)
     findings.extend(_check_body_figure_references(
         pdf_document, {context.page.page_number for context in contexts}

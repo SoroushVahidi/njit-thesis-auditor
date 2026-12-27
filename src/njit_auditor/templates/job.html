@@ -840,7 +840,7 @@
     <summary>{{ report_view.grouped_problems|length }} grouped problem card{{ "" if report_view.grouped_problems|length == 1 else "s" }}</summary>
     <div class="grouped-problem-list" style="margin-top:0.75rem;">
       {% for problem in report_view.grouped_problems %}
-      <div id="{{ problem.problem_anchor if problem.problem_anchor else '' }}" class="card grouped-problem-card {% if not problem.is_grouped %}grouped-problem-card--single{% endif %} grouped-problem"
+      <div {% if problem.problem_anchor %}id="group-{{ problem.problem_anchor }}"{% endif %} class="card grouped-problem-card {% if not problem.is_grouped %}grouped-problem-card--single{% endif %} grouped-problem"
            data-rule="{{ problem.rule_id }}"
            data-category="{{ problem.category }}"
            data-pages="{% if problem.page_tokens %}|{{ problem.page_tokens|join('|') }}|{% endif %}"

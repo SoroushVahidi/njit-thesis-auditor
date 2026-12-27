@@ -104,7 +104,7 @@ def _opening_roles(text: str) -> list[int]:
         return []
     # The explanation of a contribution may mention a different person or job.
     recipient = re.split(
-        r"\bfor\s+(?:providing|giving|helping|their|his|her|its)\b",
+        r"\b(?:who|whose|whom)\b|\bfor\s+(?:providing|giving|helping|their|his|her|its)\b",
         opening, maxsplit=1, flags=re.IGNORECASE,
     )[0]
     roles = [
@@ -165,7 +165,8 @@ def check_pdf_acknowledgements_organization(document: PdfDocument) -> list[Audit
         )]
     # Missing role text may reflect extraction or a paragraph that uses only names.
     # Offer a separation review only when the two opening roles occur together.
-    if any(0 in roles and 1 in roles for roles in categorized[:2]):
+    joint = next((i for i, roles in enumerate(categorized[:2]) if 0 in roles and 1 in roles), None)
+    if joint is not None:
         return [AuditFinding(
             rule_id="P043",
             severity=Severity.WARNING,
@@ -173,7 +174,7 @@ def check_pdf_acknowledgements_organization(document: PdfDocument) -> list[Audit
             message="Human review: verify the organization of the Acknowledgments.",
             details={
                 "issue_type": "acknowledgements_group_order_review",
-                "bbox": format_bbox_detail(paragraphs[0][0].bbox),
+                "bbox": format_bbox_detail(paragraphs[joint][0].bbox),
                 "triage_tier": "review",
                 "suggested_fix": (
                     "Check separate advisor and committee paragraphs, then applicable support, "

@@ -42,7 +42,7 @@ def _write_list_controls(
                 page.insert_text((108, 115), label, fontname="tibo", fontsize=12)
                 page.insert_text((509, 115), "Page", fontname="tibo", fontsize=12)
             for index, number in enumerate(numbers, 1):
-                y = 128 + 26 * index
+                y = 128 + min(26, 600 // len(numbers)) * index
                 prefix = f"{label} " if repeated else ""
                 if split:
                     page.insert_text((108, y), f"{prefix}{number}", fontsize=12, fontname="tiro")
@@ -97,21 +97,29 @@ def test_list_labels_require_a_column_owner_and_keep_body_captions(
 
 def test_dense_list_highlights_each_redundant_label(tmp_path: Path) -> None:
     path = tmp_path / "long-lists.pdf"
-    numbers = tuple(f"3.{index}" for index in range(1, 19))
+    numbers = tuple(f"3.{index}" for index in range(1, 44))
     _write_list_controls(path, repeated=True, split=False, header=True, numbers=numbers)
+    output = audit_findings_to_json_dict(_list_findings(path), {"audit_type": "pdf"})
+    with fitz.open(path) as document:
+        for page_number, label in enumerate(("Table", "Figure"), 1):
+            page = document[page_number - 1]
+            targets = [box for f in output["findings"] if f["page"] == page_number
+                       for box in parse_highlight_bboxes_from_details(f["details"], rule_id="P055")]
+            assert len(targets) == len(numbers) == len(set(targets))
+            for target in targets:
+                marked = [w[4] for w in page.get_text("words") if
+                          fitz.Point((w[0] + w[2]) / 2, (w[1] + w[3]) / 2) in fitz.Rect(target)]
+                assert marked == [label]
+
+
+def test_list_type_requires_a_complete_number(tmp_path: Path) -> None:
+    path = tmp_path / "titles.pdf"
+    _write_list_controls(
+        path, header=True, repeated=True, split=False, numbers=("Design", "Layout", "Civil", "IV"),
+    )
     findings = _list_findings(path)
     assert {item.details["issue_type"] for item in findings} == LIST_ISSUES
-    with fitz.open(path) as document:
-        for finding in findings:
-            assert finding.page is not None
-            page = document[finding.page - 1]
-            assert int(finding.details["affected_entry_count"]) == len(numbers)
-            targets = parse_highlight_bboxes_from_details(finding.details, rule_id="P055")
-            assert len(targets) == len(numbers)
-            expected = "Table" if finding.page == 1 else "Figure"
-            for target in targets:
-                marked = page.get_textbox(fitz.Rect(target) + (-0.2, -0.2, 0.2, 0.2))
-                assert marked.strip() == expected
+    assert all(item.details["affected_entry_count"] == "1" for item in findings)
 
 
 @pytest.mark.parametrize(
@@ -120,9 +128,11 @@ def test_dense_list_highlights_each_redundant_label(tmp_path: Path) -> None:
         (["A. Sample and B. Writer. 2024. A Study of Noise.",
           "Journal of Synthetic Examples 4, 2 (2024), 8–15."], 1),
         (["[1] A. Sample. 2024. A Study of Noise.",
-          "Journal of Synthetic Examples 4 (June 2024)."], None),
+          "Journal of Synthetic Examples 4 (June 2024)."], 1),
         (["A. Sample. 2024. A Study of Noise.",
           "Proceedings of the Sample Conference (June 2024), 8–15."], None),
+        (["A. Sample. 2024. Changes in the 2024 Survey.",
+          "Journal of Examples 7, Article 3.6 (Mar.", "2024), 10-15."], 2),
         (["A. Sample. 2024. Noise in Volume 4 (2024).",
           "Sample Publishing House 42–70."], None),
         (["Sample, A. (2024). A Study of Noise.",
@@ -234,6 +244,8 @@ def test_citation_controls_preserve_styles_and_last_lines(
           "I thank my committee for their careful review."), None),
         (("I thank my advisor for guidance. I joined my committee at the workshop.",
           "I thank my committee for their careful review."), None),
+        (("I thank my advisor who chaired my committee.",
+          "I thank my committee for reviewing the manuscript."), None),
         (("I thank my advisor because my committee suggested the project.",
           "I thank my committee for their careful review."), None),
         (("I thank my advisor for the thoughtful feedback.",
@@ -302,9 +314,10 @@ def test_committee_checks_explicit_labels_only(
     assert {f.details["issue_type"] for f in findings} == expected
 
 
-@pytest.mark.parametrize("value_on_next_line", [False, True])
+@pytest.mark.parametrize("point,size", [((108, 235), 11), ((260, 220), 11),
+                                        ((260, 219), 11), ((260, 220), 12)])
 def test_explicit_affiliation_can_have_a_separate_value(
-    tmp_path: Path, value_on_next_line: bool
+    tmp_path: Path, point: tuple[int, int], size: int
 ) -> None:
     path = tmp_path / "approval-fields.pdf"
     with fitz.open() as document:
@@ -314,8 +327,7 @@ def test_explicit_affiliation_can_have_a_separate_value(
         page.insert_text((108, 150), "Affiliation: NJIT")
         page.insert_text((108, 205), "External committee member")
         page.insert_text((108, 220), "Affiliation:")
-        point = (108, 235) if value_on_next_line else (260, 220)
-        page.insert_text(point, "Example Research Institute")
+        page.insert_text(point, "Example Research Institute", fontsize=size)
         document.save(path)
     findings = check_pdf_approval_page_committee_blocks(load_pdf_layout(str(path)))
     assert not findings

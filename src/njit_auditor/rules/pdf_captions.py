@@ -336,7 +336,7 @@ def _likely_sentence_case_issue(caption_body: str) -> bool:
     words = WORD_RE.findall(caption_body)
     if len(words) < MIN_WORDS_FOR_CASE_CHECK:
         return False
-    later_words = [w for w in words[1:] if len(w) > 2]
+    later_words = [w for w in words[1:] if len(w) > 2 and w[1:].islower()]
     if len(later_words) < 4:
         return False
     capitalized_count = sum(1 for word in later_words if word[0].isupper())
@@ -431,6 +431,22 @@ def check_pdf_captions(pdf_document: PdfDocument) -> list[AuditFinding]:
     for caption in detect_logical_caption_lines(pdf_document):
         if caption.context in {"toc", "references"}:
             continue
+
+        if isinstance(caption, LogicalCaption) and not re.match(
+            r"^(?:figure|fig\.)\s+[\d.]+\s*\(continued\)",
+            caption.fragments[1].lines[0].text.strip(), re.I,
+        ):
+            start_fragment, end_fragment = caption.fragments
+            split = _caption_finding(
+                caption, "figure_description_spans_pages", "medium",
+                f"The figure description continues from page {start_fragment.page_number} "
+                f"to page {end_fragment.page_number}.",
+            )
+            split.details["suggested_fix"] = (
+                f"Review pages {start_fragment.page_number} and {end_fragment.page_number}. "
+                "Keep the figure with its complete description where possible."
+            )
+            findings.append(split)
 
         issue_type: str | None = None
         confidence = "medium"
@@ -567,6 +583,25 @@ def check_pdf_captions(pdf_document: PdfDocument) -> list[AuditFinding]:
             _caption_finding(caption, issue_type, confidence, message, end_lines=end_lines)
         )
 
+    from njit_auditor.pdf_table_continuations import recognize_table_continuations
+
+    for table in recognize_table_continuations(pdf_document):
+        table_start, table_end = table.fragments
+        notes = [part for part in table_end.parts if part.role == "note"]
+        if notes and not any(part.role == "cell" for part in table_end.parts):
+            findings.append(AuditFinding(
+                rule_id="P017", severity=Severity.WARNING, page=table_end.page_number,
+                message=f"Notes for Table {table.number} continue on the next page.",
+                details={
+                    "issue_type": "table_notes_continue_separately",
+                    "bbox": format_bbox_detail(notes[0].bbox),
+                    "confidence": "medium",
+                    "suggested_fix": (
+                        f"Review Table {table.number} on pages {table_start.page_number} and "
+                        f"{table_end.page_number}. Verify that readers can identify its notes."
+                    ),
+                },
+            ))
     return findings
 
 
@@ -583,6 +618,10 @@ def _caption_finding(
         "confidence": confidence,
         "source_q_rule_id": _P017_Q_RULE_MAP.get((caption.context, issue_type), ""),
     }
+    if issue_type == "possible_sentence_case_issue":
+        details["suggested_fix"] = (
+            "Use sentence case in this figure description. Keep capitals in names and acronyms."
+        )
     if issue_type == "unexpected_terminal_period":
         details["caption_context"] = caption.context
         details["suggested_fix"] = (

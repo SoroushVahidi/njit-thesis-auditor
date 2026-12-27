@@ -19,6 +19,7 @@ from njit_auditor.title_case_student_preview import (
     title_case_subject_kind,
 )
 from njit_auditor.toc_list_student_preview import (
+    required_spacing_ratio,
     sanitize_toc_list_entry_preview,
     spacing_entries_phrase,
 )
@@ -1517,7 +1518,7 @@ def _p036_spacing_explanation(details: dict[str, str], *, page: int | None) -> s
         extras.append(f"observed gap {gap_points}pt")
     if required_gap_points:
         extras.append(f"expected at least {required_gap_points}pt")
-    gap_ratio = details.get("gap_ratio", "").strip()
+    gap_ratio = required_spacing_ratio(details)
     if gap_ratio:
         extras.append(f"about {gap_ratio}x the expected spacing")
     detail_phrase = f" ({'; '.join(extras)})" if extras else ""

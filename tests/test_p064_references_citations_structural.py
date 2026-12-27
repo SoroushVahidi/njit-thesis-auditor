@@ -165,6 +165,7 @@ def test_references_bibliography_heading_accepted(tmp_path: Path) -> None:
 
     findings = _p064_findings(pdf_path)
     issue_types = [f.details.get("issue_type") for f in findings]
+    assert "references_heading_named_bibliography" in issue_types
     assert "references_section_heading_not_detected" not in issue_types
 
 
@@ -813,7 +814,8 @@ def test_os009_heading_variants(tmp_path: Path, heading: str) -> None:
     path = tmp_path / "variant.pdf"
     doc.save(path)
     doc.close()
-    assert not _p064_findings(path)
+    expected = ["references_heading_named_bibliography"] if heading == "BIBLIOGRAPHY" else []
+    assert [f.details["issue_type"] for f in _p064_findings(path)] == expected
 
 
 @pytest.mark.parametrize("kind", ["missing", "leader", "split_toc", "prose", "numbered"])
@@ -897,7 +899,9 @@ def test_os009_document_wide_without_body_anchor(tmp_path: Path) -> None:
     doc.close()
     model = load_pdf_layout(str(path))
     assert _localize_references_heading(model, None) == (46, "BIBLIOGRAPHY")
-    assert _p064_findings(path) == []
+    assert [f.details["issue_type"] for f in _p064_findings(path)] == [
+        "references_heading_named_bibliography"
+    ]
 
 
 def test_os009_wrapped_prose_word_is_not_heading(tmp_path: Path) -> None:

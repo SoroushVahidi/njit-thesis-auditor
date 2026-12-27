@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import math
 import re
+from collections.abc import Mapping
 
 from njit_auditor.p018_guidance import (
     P018_MISSING_PAGE_NUMBER_FIX,
@@ -125,6 +127,18 @@ def affected_entry_phrase(preview: str) -> str:
     if not cleaned:
         return ""
     return f"affected entry: '{cleaned}'"
+
+
+def required_spacing_ratio(details: Mapping[str, str]) -> str:
+    """Express the observed pitch relative to the displayed requirement."""
+    try:
+        observed = float(details["gap_points"])
+        required = float(details["required_gap_points"])
+    except (KeyError, ValueError):
+        return ""
+    if required > 0 and observed >= 0 and math.isfinite(required) and math.isfinite(observed):
+        return f"{observed / required:.2f}"
+    return ""
 
 
 def spacing_entries_phrase(before_preview: str, after_preview: str) -> str:

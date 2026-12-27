@@ -305,7 +305,11 @@ def test_finding_ids_and_highlight_pages_are_preserved(tmp_path: Path) -> None:
         build_highlighted_pdf(path, marked, boxes)
         with fitz.open(marked) as pdf:
             assert list(pdf[0].annots() or [])
-            assert not list(pdf[1].annots() or [])
+            note_findings = [f for f in output["findings"] if f["page"] == 2]
+            assert [f["details"]["issue_type"] for f in note_findings] == [
+                "table_notes_continue_separately"
+            ]
+            assert list(pdf[1].annots() or [])
             rectangles.append([tuple(a.rect) for a in pdf[0].annots() or []])
     assert rectangles[0] == rectangles[1]
 

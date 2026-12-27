@@ -364,7 +364,8 @@ _RULE_TEXT_OVERRIDES: dict[str, dict[str, str]] = {
             "that margin. Skips pages where the Acknowledgements heading "
             "is not detected or fewer than 2 paragraphs are found. "
             "Checks the order of explicitly identified groups and prompts for review "
-            "when group membership is ambiguous. Complements the general indentation "
+            "when opening thanks include both the advisor and committee. Complements the general "
+            "indentation "
             "check on short Acknowledgements pages. "
             "Findings contain only geometry metadata -- no paragraph text."
         ),

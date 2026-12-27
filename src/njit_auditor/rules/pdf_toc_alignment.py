@@ -2036,6 +2036,24 @@ def _recover_displaced_standalone_folios(
             ),
             None,
         )
+        if last_index is not None and last_index + 1 < len(rows) and index == len(entries) - 1:
+            last, number = rows[last_index:last_index + 2]
+            token = _row_text(number)
+            prior = entries[index - 1].page_number_token if index else None
+            # At the bottom of the list there is no following entry to bracket
+            # the folio. Require a completed hanging title, consecutive visual
+            # rows and a separate, displaced number inside the title column.
+            if (page_type == "list_of_figures" and token.isdecimal()
+                and prior and prior.isdecimal() and int(token) >= int(prior)
+                and _row_text(last).endswith(".") and len(number.spans) == 1
+                and last.bbox.x0 >= entry.indent_x + LOGICAL_WRAP_MIN_INDENT_PT
+                and last.bbox.x0 < number.bbox.x0 < last.bbox.x1
+                and number.bbox.x1 < reference_edge - RIGHT_EDGE_TOLERANCE_PT
+                and 0 <= number.bbox.y0 - last.bbox.y1 < last.bbox.height / 2
+                and number.bbox not in owned_boxes):
+                _apply_auxiliary_page_number(entry, number)
+                recovered[entry] = number
+                continue
         if last_index is None or last_index + 2 >= len(rows):
             continue
         last, number, following = rows[last_index : last_index + 3]
@@ -2346,6 +2364,22 @@ def check_pdf_toc_alignment(pdf_document: PdfDocument) -> list[AuditFinding]:
             _add_wrapped_title_alignment_finding(context, rows, page_issue_findings)
 
         entries = extract_toc_logical_entry_lines(context)
+        if context.page_type == "table_of_contents":
+            for entry in entries:
+                if entry.page_number_token and re.fullmatch(
+                    r"bibliography[.\s…·-]*" + re.escape(entry.page_number_token),
+                    entry.cleaned_text, re.IGNORECASE,
+                ):
+                    findings.append(AuditFinding(
+                        rule_id="P018", severity=Severity.WARNING, page=context.page.page_number,
+                        message="The contents entry for References is labeled Bibliography.",
+                        details={
+                            "issue_type": "toc_references_named_bibliography",
+                            "page_type": context.page_type,
+                            "bbox": format_bbox_detail(entry.line.bbox),
+                            "suggested_fix": "Use REFERENCES here and on the section heading.",
+                        },
+                    ))
         if len(entries) >= 3:
             _add_entry_consistency_findings(context, entries, rows, page_issue_findings)
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from dataclasses import dataclass
 
 _LABEL = re.compile(r"^\s*(?:\[\d+\]|\(\d+\)|\d+[.)])\s+")
 _AUTHOR_YEAR = re.compile(r"\.\s+((?:19|20)\d{2})\.\s+")
@@ -16,22 +17,23 @@ _DISTINCT_DATE_CONTEXT = re.compile(
     r"first published|published online|online first|revised|edition|forthcoming)\b"
 )
 _VENUE_DATE = re.compile(
-    r"\b(?:(?:article|art\.?)\s+[a-z]?\d{1,12}|"
+    r"\b(?:(?:article|art\.?)\s+[a-z]?\d{1,12}(?:\.\d+)?|"
     r"\d{1,4}(?:\s*,\s*\d{1,4}|\s*\(\s*\d{1,4}\s*\))?)"
-    r"\s+\(\s*(19\d{2}|20\d{2})\s*\)(?=\s*[,.;]|\s*$)",
+    r"\s+(?P<date>\(\s*(?:(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|"
+    r"Jul(?:y)?|Aug(?:ust)?|Sept?(?:ember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\.?\s+)?"
+    r"(?P<year>19\d{2}|20\d{2})\s*\))(?=\s*[,.;]|\s*$)",
     re.IGNORECASE,
 )
 
 
-def repeated_publication_date_row(rows: list[str]) -> int | None:
-    """Return the row of a second same-year ACM-style publication date.
+@dataclass(frozen=True)
+class RepeatedDate:
+    date: str
+    fragments: tuple[tuple[int, str], ...]
 
-    Only a period-delimited year at the end of an author list establishes the
-    first date. Same-year strings in titles, links and identifiers are not
-    evidence. A second candidate must follow the title and a volume, issue,
-    or article number. Dates with month or day precision can carry distinct
-    information. Leave those dates and other citation styles to the reviewer.
-    """
+
+def repeated_publication_date(rows: list[str]) -> RepeatedDate | None:
+    """Locate the duplicate venue date within the original sequence of rows."""
     if not rows:
         return None
     normalized = [" ".join(row.split()) for row in rows]
@@ -55,7 +57,7 @@ def repeated_publication_date_row(rows: list[str]) -> int | None:
     # names a different date event requires human interpretation.
     tail = _IDENTIFIER.sub(lambda match: " " * len(match[0]), joined[first.end():])
     for match in _VENUE_DATE.finditer(tail):
-        year = match[1]
+        year = match["year"]
         earlier = tail[:match.start()]
         if (
             year != first[1]
@@ -64,10 +66,19 @@ def repeated_publication_date_row(rows: list[str]) -> int | None:
             or _DISTINCT_DATE_CONTEXT.search(re.split(r"[.;]\s+", earlier)[-1])
         ):
             continue
-        position = first.end() + match.start(1)
-        boundary = 0
+        start = first.end() + match.start("date")
+        stop = first.end() + match.end("date")
+        fragments = []
+        offset = 0
         for index, row in enumerate(normalized):
-            boundary += len(row) + 1
-            if position < boundary:
-                return index
+            end = offset + len(row)
+            if offset < stop and start < end:
+                fragments.append((index, joined[max(start, offset):min(stop, end)]))
+            offset = end + 1
+        return RepeatedDate(match["date"][1:-1].strip(), tuple(fragments))
     return None
+
+
+def repeated_publication_date_row(rows: list[str]) -> int | None:
+    date = repeated_publication_date(rows)
+    return date.fragments[-1][0] if date else None

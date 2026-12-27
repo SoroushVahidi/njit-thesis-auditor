@@ -271,6 +271,7 @@ def _anchor_details(entry: TocEntryLine, page: PdfPage, index: int) -> dict[str,
 def check_pdf_toc_leader_consistency(pdf_document: PdfDocument) -> list[AuditFinding]:
     """Emit P075 warnings when TOC leader styles are inconsistent (Q052)."""
     paged: list[tuple[str, PdfPage, int, TocEntryLine]] = []
+    measured_rows: dict[TocEntryLine, _LeaderRow] = {}
     overprinted_entries: set[TocEntryLine] = set()
 
     for context in detect_toc_like_pages(pdf_document):
@@ -287,6 +288,8 @@ def check_pdf_toc_leader_consistency(pdf_document: PdfDocument) -> list[AuditFin
         peers = [row for row in measured if row is not None]
         column = median(row.folio_right for row in peers) if len(peers) >= 3 else None
         for index, (entry, row) in enumerate(zip(entries, measured, strict=True)):
+            if row is not None:
+                measured_rows[entry] = row
             style = _classify_entry(entry, context.page, entries)
             if (
                 row is not None and column is not None and style != "hyphen"
@@ -361,6 +364,18 @@ def check_pdf_toc_leader_consistency(pdf_document: PdfDocument) -> list[AuditFin
                 _count_phrase("no leader", none_count),
             ]
         )
+        anchor = _anchor_details(missing_entry, missing_page, missing_index)
+        row = measured_rows.get(missing_entry)
+        terminal = missing_entry.page_number_line
+        if row and terminal and row.title_right < row.folio_left:
+            anchor["bbox"] = format_bbox_detail((
+                row.title_right, terminal.bbox.y0, row.folio_left, terminal.bbox.y1,
+            ))
+            anchor["highlight_scope"] = "leader_region"
+        fix = (
+            f"Check the space before folio {missing_entry.page_number_token} in TOC entry "
+            f"{missing_index + 1}. Match neighboring leaders where a leader fits."
+        )
         return [
             AuditFinding(
                 rule_id="P075",
@@ -383,12 +398,9 @@ def check_pdf_toc_leader_consistency(pdf_document: PdfDocument) -> list[AuditFin
                     "total_paged_entries": str(total),
                     "confidence": "medium",
                     "triage_tier": "medium",
-                    "suggested_fix": (
-                        "Right-align page numbers and use one consistent leader style "
-                        "(dots or hyphens)."
-                    ),
+                    "suggested_fix": fix,
                     "source_q_rule_id": "Q052",
-                    **_anchor_details(missing_entry, missing_page, missing_index),
+                    **anchor,
                     **({} if previously_missing else {"_preserve_prior_finding_ids": "true"}),
                 },
             )

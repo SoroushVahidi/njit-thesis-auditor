@@ -18,6 +18,11 @@ def map_finding_rule_to_category(rule_id: str, details: dict[str, str] | None = 
             return "capitalization_case"
         return "heading_title"
 
+    if rule_id == "P043" and (details or {}).get("issue_type", "") in {
+        "acknowledgements_group_order", "acknowledgements_group_order_review",
+    }:
+        return "acknowledgments_organization"
+
     if rule_id == "P025":
         issue_type = (details or {}).get("issue_type", "")
         if issue_type == "missing_abstract_body":

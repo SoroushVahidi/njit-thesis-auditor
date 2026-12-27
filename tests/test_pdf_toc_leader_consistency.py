@@ -254,9 +254,8 @@ def test_some_missing_leaders_warns() -> None:
     assert p075[0].details.get("source_q_rule_id") == "Q052"
     assert p075[0].details.get("page_number") == "3"
     assert p075[0].details.get("confidence") == "medium"
-    assert p075[0].details.get("suggested_fix") == (
-        "Right-align page numbers and use one consistent leader style (dots or hyphens)."
-    )
+    assert "TOC entry 4" in p075[0].details["suggested_fix"]
+    assert "before folio" in p075[0].details["suggested_fix"]
     assert p075[0].details.get("dominant_style") == "dot"
     assert p075[0].details.get("entries_without_leader") == "1"
 

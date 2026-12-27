@@ -137,6 +137,7 @@ from njit_auditor.toc_list_student_preview import (
     p018_short_suggested_fix,
     p036_short_likely_problem,
     p036_short_suggested_fix,
+    required_spacing_ratio,
     sanitize_toc_list_entry_preview,
 )
 
@@ -2275,7 +2276,7 @@ def _p036_entry_pair_label(details: Mapping[str, str]) -> str:
 def _p036_spacing_detail_phrase(details: Mapping[str, str]) -> str:
     gap_points = details.get("gap_points", "").strip()
     required_gap_points = details.get("required_gap_points", "").strip()
-    gap_ratio = details.get("gap_ratio", "").strip()
+    gap_ratio = required_spacing_ratio(details)
     extras: list[str] = []
     if gap_points:
         extras.append(f"observed gap {gap_points}pt")
@@ -2595,9 +2596,10 @@ def _p014_issue_type_label(heading: str, failed_labels: list[str]) -> str:
     display_name = _p014_heading_display_name(heading) if heading else ""
     if failed_labels == ["centered"]:
         return "Front-matter heading may not be centered"
-    if display_name:
-        return f"{display_name} heading alignment issue"
-    return "Front-matter heading alignment issue"
+    subject = (display_name or "Front-matter") + " heading"
+    if len(failed_labels) == 1:
+        return f"{subject} should be {failed_labels[0]}"
+    return f"{subject} formatting"
 
 
 def _apply_named_heading_presentation(
