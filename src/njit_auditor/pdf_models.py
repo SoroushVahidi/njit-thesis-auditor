@@ -6,7 +6,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, PrivateAttr
 
 # A page whose width exceeds its height by more than this factor is landscape.
 LANDSCAPE_ASPECT_THRESHOLD = 1.02
@@ -352,3 +352,9 @@ class PdfDocument(BaseModel):
 
     path: str
     pages: list[PdfPage] = Field(default_factory=list)
+    _source_bytes: bytes | None = PrivateAttr(default=None)
+
+    @property
+    def pdf_source(self) -> str | bytes:
+        """Original input for page inspection, excluded from serialized layout data."""
+        return self._source_bytes if self._source_bytes is not None else self.path

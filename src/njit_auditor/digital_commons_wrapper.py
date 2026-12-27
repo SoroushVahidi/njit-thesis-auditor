@@ -220,10 +220,7 @@ def without_wrapper_pages(
             )
         )
         manuscript_index += 1
-    return PdfDocument(
-        path=pdf_document.path,
-        pages=filtered_pages,
-    )
+    return pdf_document.model_copy(update={"pages": filtered_pages})
 
 
 def page_identity(page: PdfPage) -> PdfPageIdentity:

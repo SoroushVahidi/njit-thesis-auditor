@@ -255,6 +255,12 @@ def test_f05_detects_full_blank_pitch_before_a_real_level_three_heading(
     assert finding.details["heading_number"] == "2.4.6"
     assert finding.details["body_pitch_pt"] == "27.6"
     assert finding.details["preceding_baseline_gap_pt"] == "64.9"
+    from njit_auditor.pdf_layout import load_pdf_layout
+
+    extracted = load_pdf_layout(Path(doc.path).read_bytes())
+    memory_doc = extracted.model_copy(update={"pages": doc.pages})
+    assert memory_doc.path == "" and "_source_bytes" not in memory_doc.model_dump()
+    assert check_pdf_body_heading_spacing(memory_doc) == [finding]
     assert finding.details["source_feedback_id"] == "F05"
     x0, y0, x1, y1 = [float(part) for part in finding.details["bbox"].split(",")]
     assert (x0, y0, x1, y1) == (110, 302.7, 359, 328.7 if wrap else 314.7)

@@ -166,6 +166,7 @@ def test_sources_are_separate_from_notes_and_title(tmp_path: Path) -> None:
     assert any(p.role == "source" and p.text.startswith("Source:")
                for p in table.fragments[1].parts)
     assert all("Source:" not in p.text for p in table.fragments[0].parts)
+    assert recognize_table_continuations(load_pdf_layout(path.read_bytes())) == (table,)
 
 
 @pytest.mark.parametrize("change", [

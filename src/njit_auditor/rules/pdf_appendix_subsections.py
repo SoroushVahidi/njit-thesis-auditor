@@ -354,7 +354,7 @@ def _body_findings(
             if identifier.count(".") == 1 and check_apa_title_case_phrase(title):
                 continue
             if ruled is None:
-                ruled = measure_ruled_table_boxes(document.path, page)
+                ruled = measure_ruled_table_boxes(document.pdf_source, page)
             if _starts_in_table(candidate.bbox, ruled) or _has_borderless_table_peers(
                 candidate, identifier, lines, ruled,
             ):

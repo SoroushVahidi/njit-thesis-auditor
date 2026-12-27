@@ -20,7 +20,7 @@ import pymupdf
 
 from njit_auditor.digital_commons_wrapper import page_identity
 from njit_auditor.models import AuditFinding, Severity
-from njit_auditor.pdf_layout import join_content_span_texts
+from njit_auditor.pdf_layout import join_content_span_texts, open_pdf_source
 from njit_auditor.pdf_models import BBox, PdfDocument, PdfPage, PdfTextLine, format_bbox_detail
 from njit_auditor.rules.pdf_body_spacing import (
     BULLET_PREFIX_RE,
@@ -295,13 +295,13 @@ def _preceding_heading_gap(
     return gap, pitch, _union([row.bbox for row in rows[index:following]]), band
 
 
-def _appears_blank(path: str, page: PdfPage, band: BBox) -> bool:
+def _appears_blank(source_pdf: str | bytes, page: PdfPage, band: BBox) -> bool:
     # Text extraction can miss vector rules, outlined text and small artwork.
     # Render only the candidate gap on its physical page, without annotations.
     if not (0 <= band.x0 < band.x1 <= page.width and 0 <= band.y0 < band.y1 <= page.height):
         return False
     try:
-        with pymupdf.open(path) as source:
+        with open_pdf_source(source_pdf) as source:
             original = source[page_identity(page).original_page_index]
             pixels = original.get_pixmap(
                 matrix=pymupdf.Matrix(2, 2),
@@ -315,7 +315,7 @@ def _appears_blank(path: str, page: PdfPage, band: BBox) -> bool:
 
 
 def _check_level_three_preceding_spacing(
-    path: str, page: PdfPage, rows: list[_Row],
+    source_pdf: str | bytes, page: PdfPage, rows: list[_Row],
 ) -> list[AuditFinding]:
     if page.page_rotation or page.is_visually_landscape or page.text_extraction_unavailable:
         return []
@@ -329,7 +329,7 @@ def _check_level_three_preceding_spacing(
         if measurement is None:
             continue
         gap, pitch, bbox, band = measurement
-        if not _appears_blank(path, page, band):
+        if not _appears_blank(source_pdf, page, band):
             continue
         findings.append(AuditFinding(
             rule_id="P023", severity=Severity.WARNING, page=page.page_number,
@@ -360,7 +360,7 @@ def check_pdf_body_heading_spacing(pdf_doc: PdfDocument) -> list[AuditFinding]:
         rows = _rows(page)
         if any(row.text.upper() in _EXCLUDED_PAGE_HEADINGS for row in rows):
             continue
-        findings.extend(_check_level_three_preceding_spacing(pdf_doc.path, page, rows))
+        findings.extend(_check_level_three_preceding_spacing(pdf_doc.pdf_source, page, rows))
         metrics = _body_metrics(rows)
         if metrics is None:
             continue

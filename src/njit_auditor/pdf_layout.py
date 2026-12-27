@@ -348,12 +348,18 @@ def _clipped_vector_graphics(page: fitz.Page) -> list[PdfGraphicBlock]:
     return graphics
 
 
+def open_pdf_source(source: str | bytes) -> fitz.Document:
+    """Open either representation of the original PDF for physical-page measurements."""
+    if isinstance(source, bytes):
+        return fitz.open(stream=source, filetype="pdf")
+    return fitz.open(source)
+
+
 def load_pdf_layout(pdf_path: str | bytes) -> PdfDocument:
     """Load a layout-aware PDF model for downstream auditing."""
 
     pages: list[PdfPage] = []
-    document = (fitz.open(stream=pdf_path, filetype="pdf") if isinstance(pdf_path, bytes)
-                else fitz.open(pdf_path))
+    document = open_pdf_source(pdf_path)
     with document as doc:
         for page_index, page in enumerate(doc, start=1):
             page_width = float(page.rect.width)
@@ -533,4 +539,7 @@ def load_pdf_layout(pdf_path: str | bytes) -> PdfDocument:
                 )
             pages.append(page_model)
 
-    return PdfDocument(path=pdf_path if isinstance(pdf_path, str) else "", pages=pages)
+    result = PdfDocument(path=pdf_path if isinstance(pdf_path, str) else "", pages=pages)
+    if isinstance(pdf_path, bytes):
+        result._source_bytes = pdf_path
+    return result

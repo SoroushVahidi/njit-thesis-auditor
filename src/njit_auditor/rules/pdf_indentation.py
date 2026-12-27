@@ -830,7 +830,7 @@ def check_pdf_indentation(pdf_document: PdfDocument) -> list[AuditFinding]:
         # unrelated prose keeps the same diagnosis. Only skip findings with
         # a paragraph fully owned by one verified closed table.
         tables = (
-            measure_ruled_table_boxes(pdf_document.path, page)
+            measure_ruled_table_boxes(pdf_document.pdf_source, page)
             if len(page.horizontal_rules) >= 3 else ()
         )
         for idx, paragraph, indent_pt in paragraph_data:

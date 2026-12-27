@@ -17,7 +17,7 @@ from typing import Literal
 
 import pymupdf as fitz
 
-from njit_auditor.pdf_layout import _drawing_is_visible, _horizontal_rule_bboxes
+from njit_auditor.pdf_layout import _drawing_is_visible, _horizontal_rule_bboxes, open_pdf_source
 from njit_auditor.pdf_models import BBox, PdfDocument, PdfPage, PdfTextLine
 from njit_auditor.rules.pdf_captions import CAPTION_START_RE, CaptionLine, detect_caption_lines
 
@@ -249,15 +249,16 @@ def _closed_grid_boxes(page: fitz.Page) -> tuple[BBox, ...]:
     return tuple(boxes)
 
 
-def measure_ruled_table_boxes(pdf_path: str, page: PdfPage) -> tuple[BBox, ...]:
+def measure_ruled_table_boxes(pdf_path: str | bytes, page: PdfPage) -> tuple[BBox, ...]:
     """Measure page-local table boxes on an upright page's original PDF sheet."""
-    if not pdf_path or not Path(pdf_path).is_file() or not _upright(page):
+    if (not _upright(page) or not pdf_path
+            or (isinstance(pdf_path, str) and not Path(pdf_path).is_file())):
         return ()
     index = page.original_page_index
     if index is None:
         index = page.page_number - 1
     try:
-        with fitz.open(pdf_path) as pdf:
+        with open_pdf_source(pdf_path) as pdf:
             if not 0 <= index < len(pdf):
                 return ()
             source = pdf[index]
@@ -413,11 +414,12 @@ def recognize_table_continuations(document: PdfDocument) -> tuple[LogicalTable, 
                 if c.caption_type == "table" and c.context == "body" and c.bbox is not None
                 and "continued" not in c.raw_text.casefold()]
     pages = {page.page_number: page for page in document.pages}
-    if (not captions or len(pages) != len(document.pages)
-            or not document.path or not Path(document.path).is_file()):
+    source = document.pdf_source
+    if (not captions or len(pages) != len(document.pages) or not source
+            or (isinstance(source, str) and not Path(source).is_file())):
         return ()
     candidates: list[LogicalTable] = []
-    with fitz.open(document.path) as raw:
+    with open_pdf_source(source) as raw:
         regions: dict[int, list[_Region]] = {}
 
         def measured(page: PdfPage) -> list[_Region]:
