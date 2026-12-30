@@ -323,7 +323,9 @@ def _clipped_vector_graphics(page: fitz.Page) -> list[PdfGraphicBlock]:
     images = [fitz.Rect(image["bbox"]) for image in page.get_image_info()]
     clip: fitz.Rect | None = None
     ink: list[fitz.Rect] = []
-    for drawing in [*page.get_drawings(extended=True), {"level": 0}]:
+    drawings = list(page.get_drawings(extended=True))
+    drawings.append({"level": 0})  # Flush the last clipping group.
+    for drawing in drawings:
         if drawing["level"] == 0:
             if clip is not None:
                 ink.extend(image for image in images if clip.contains(image))
