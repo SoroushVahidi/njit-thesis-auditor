@@ -195,6 +195,8 @@ _ISSUE_TYPE_LABELS: dict[str, str] = {
     "unexpected_terminal_period": "Unexpected terminal period in caption",
     "missing_terminal_punctuation": "Missing terminal punctuation in caption",
     "figure_description_spans_pages": "Figure description continues on another page",
+    "continued_table_missing_numbered_label": "Missing continuation label on table",
+    "continued_table_repeated_list_entry": "Continued table listed twice",
     "table_notes_continue_separately": "Table notes continue on another page",
     "toc_references_named_bibliography": "References entry name",
     "references_heading_named_bibliography": "References section name",
@@ -674,6 +676,14 @@ _RULE_ISSUE_EXPLANATIONS: dict[tuple[str, str], str] = {
     ),
     ("P017", "figure_description_spans_pages"): (
         "The figure description continues across a page break."
+    ),
+    ("P017", "continued_table_missing_numbered_label"): (
+        "A numbered continuation label tells readers which earlier table the repeated header "
+        "and notes belong to. Use the original table number followed by (Continued)."
+    ),
+    ("P017", "continued_table_repeated_list_entry"): (
+        "The List of Tables points readers to the page where each table starts. Keep its "
+        "first entry and retain the continuation label above the table in the manuscript."
     ),
     ("P017", "table_notes_continue_separately"): (
         "The notes on this page continue the table from the preceding page."

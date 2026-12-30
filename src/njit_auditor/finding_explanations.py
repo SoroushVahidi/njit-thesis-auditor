@@ -622,6 +622,14 @@ _EXPLANATION_TEMPLATES: dict[tuple[str, str], str] = {
     ("P017", "figure_description_spans_pages"): (
         "The figure description continues across a page break."
     ),
+    ("P017", "continued_table_missing_numbered_label"): (
+        "A numbered continuation label tells readers which earlier table the repeated header "
+        "and notes belong to. Use the original table number followed by (Continued)."
+    ),
+    ("P017", "continued_table_repeated_list_entry"): (
+        "The List of Tables points readers to the page where each table starts. Keep its "
+        "first entry and retain the continuation label above the table in the manuscript."
+    ),
     ("P017", "table_notes_continue_separately"): (
         "The notes on this page continue the table from the preceding page."
     ),
