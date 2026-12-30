@@ -409,3 +409,34 @@ def test_spacing_explanation_uses_the_required_pitch() -> None:
 
     details = {"gap_points": "14.0", "required_gap_points": "28.0", "gap_ratio": "1.00"}
     assert "0.50x the expected spacing" in _p036_spacing_explanation(details, page=2)
+
+@pytest.mark.parametrize(
+    "institution,continuation,expected",
+    [
+        ("Example University", "", True),
+        ("Example University, Newark, NJ", "", False),
+        ("Example University", "Newark, NJ", False),
+        ("New Jersey Institute of Technology", "", False),
+    ],
+)
+def test_committee_university_location_review(
+    tmp_path: Path, institution: str, continuation: str, expected: bool,
+) -> None:
+    path = tmp_path / "committee.pdf"
+    with fitz.open() as document:
+        page = document.new_page(width=612, height=792)
+        for y, text in [
+            (85, "APPROVAL PAGE"), (135, "Dissertation Advisor"),
+            (150, "Professor, NJIT"), (210, "Committee Member"),
+            (225, f"Assistant Professor of Engineering, {institution}"), (240, continuation),
+        ]:
+            if text:
+                page.insert_text((108, y), text, fontsize=12)
+        document.save(path)
+    findings = check_pdf_approval_page_committee_blocks(load_pdf_layout(str(path)))
+    issue = "approval_page_university_location_review"
+    reviews = [f for f in findings if f.details["issue_type"] == issue]
+    assert len(reviews) == int(expected)
+    if expected:
+        assert reviews[0].details["triage_tier"] == "review"
+        assert "city and state" in reviews[0].details["suggested_fix"]

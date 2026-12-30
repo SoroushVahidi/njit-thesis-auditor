@@ -728,6 +728,9 @@ _ISSUE_TEMPLATES: dict[tuple[str, str], str] = {
     ("P068", "approval_page_njit_affiliation_after_external_member"): (
         "A committee entry labeled NJIT on page {page} follows an explicitly external member."
     ),
+    ("P068", "approval_page_university_location_review"): (
+        "A committee affiliation on page {page} ends at the university name. Verify its location."
+    ),
     ("P068", "approval_page_external_member_affiliation_field_blank"): (
         "A printed affiliation or location field for an explicitly external member "
         "is blank on page {page}."

@@ -312,6 +312,26 @@ def _member_fields(
     return fields
 
 
+def _unqualified_university_line(block: list[PdfTextLine]) -> PdfTextLine | None:
+    """A single faculty affiliation ends with the university, leaving no location."""
+    content = [
+        line for line in block
+        if not _is_signature_label(line.text) and line.text.strip().casefold() != "date"
+        and not re.fullmatch(r"(?:[ivxlcdm]+|[0-9]+)", line.text.strip(), re.I)
+    ]
+    if len(content) != 1:
+        return None
+    line = content[0]
+    role, comma, institution = line.text.rpartition(",")
+    if (
+        comma and re.search(r"\bprofessor\b", role, re.I)
+        and re.fullmatch(r"(?:[A-Z][\w’'-]* )+University", institution.strip())
+        and not re.search(r"\b(?:NJIT|New Jersey Institute of Technology)\b", line.text, re.I)
+    ):
+        return line
+    return None
+
+
 def _explicit_committee_format_findings(page: PdfPage) -> list[AuditFinding]:
     """Recognize printed committee roles and affiliation labels, without inferring status."""
     lines = sorted(
@@ -324,11 +344,15 @@ def _explicit_committee_format_findings(page: PdfPage) -> list[AuditFinding]:
     internal_after_external: PdfTextLine | None = None
     advisor_after_member: PdfTextLine | None = None
     empty_external_field: PdfTextLine | None = None
+    missing_locations: list[PdfTextLine] = []
     seen_external = False
     seen_member = False
     for start, stop in zip(starts, starts[1:] + [len(lines)], strict=True):
         role = lines[start]
-        fields = _member_fields(lines[start + 1:stop], role)
+        block = lines[start + 1:stop]
+        fields = _member_fields(block, role)
+        if missing_location := _unqualified_university_line(block):
+            missing_locations.append(missing_location)
         if _advisor_role_present([role.text]):
             if seen_member and advisor_after_member is None:
                 advisor_after_member = role
@@ -348,7 +372,7 @@ def _explicit_committee_format_findings(page: PdfPage) -> list[AuditFinding]:
         elif internal and not external and seen_external and internal_after_external is None:
             internal_after_external = role
 
-    return [
+    findings = [
         AuditFinding(
             rule_id=_RULE_ID,
             severity=Severity.WARNING,
@@ -374,6 +398,23 @@ def _explicit_committee_format_findings(page: PdfPage) -> list[AuditFinding]:
         )
         if line is not None
     ]
+    for line in missing_locations:
+        findings.append(AuditFinding(
+            rule_id=_RULE_ID,
+            severity=Severity.WARNING,
+            page=page.page_number,
+            message="Review the location of this committee affiliation.",
+            details={
+                "issue_type": "approval_page_university_location_review",
+                "triage_tier": "review",
+                "bbox": format_bbox_detail(line.bbox),
+                "suggested_fix": (
+                    "Check the approved roster. For an external university, include its city "
+                    "and state or applicable region after the institution name."
+                ),
+            },
+        ))
+    return findings
 
 
 def check_pdf_approval_page_committee_blocks(pdf_document: PdfDocument) -> list[AuditFinding]:
