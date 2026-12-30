@@ -2222,7 +2222,10 @@ def _run_audit_task(job_id: str) -> None:
     the TTL for the life of the process.
     """
     try:
-        _execute_audit_task(job_id)
+        if ENVIRONMENT_NAME == "production":
+            _execute_isolated_web_audit(job_id)
+        else:
+            _execute_audit_task(job_id)
     except Exception as exc:  # noqa: BLE001
         _analytics_signal("failed")
         job = _get_job(job_id)
@@ -2240,6 +2243,36 @@ def _run_audit_task(job_id: str) -> None:
     finally:
         if _after_audit_task is not None:
             _after_audit_task(job_id)
+
+
+def _execute_isolated_web_audit(job_id: str) -> None:
+    """Keep native PDF objects in one fresh interpreter for each production audit."""
+    from njit_auditor.desktop_protocol import decode
+
+    job = _get_job(job_id)
+    if job is None:
+        return
+    _set_job(replace(job, state="running"))
+    _analytics_signal("start")
+    with tempfile.TemporaryDirectory(dir=_job_dir(job_id), prefix=".worker-") as folder:
+        result_path = Path(folder) / "result.json"
+        worker = subprocess.run(
+            [sys.executable, "-m", "njit_auditor.web_audit_worker", str(result_path.resolve())],
+            input=json.dumps(vars(job)).encode("utf-8"),
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            env={**os.environ, "NJIT_AUDITOR_WEB_RUNTIME_DIR": str(RUNTIME_DIR.resolve()),
+                 "NJIT_AUDITOR_WEB_MAX_UPLOAD_MB": str(MAX_UPLOAD_MB)},
+            check=False,
+        )
+        if worker.returncode:
+            _logger.error("PDF audit worker exited with status %d", worker.returncode)
+            raise RuntimeError("PDF audit worker terminated")
+        completed = JobState(**decode(json.loads(result_path.read_bytes())))
+    if completed.job_id != job_id or completed.state not in {"complete", "failed"}:
+        raise ValueError("Invalid PDF audit worker result")
+    _set_job(completed)
+    _analytics_signal("completed" if completed.state == "complete" else "failed")
 
 
 def _execute_audit_task(job_id: str) -> None:

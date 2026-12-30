@@ -211,7 +211,9 @@ def _page_text_dict(
     if not exclude_annotation_appearances:
         return page.get_text(kind)
     flags = fitz.TEXTFLAGS_RAWDICT if raw else fitz.TEXTFLAGS_DICT
-    textpage = fitz.TextPage(page.get_displaylist(annots=False).get_textpage(flags=flags))
+    # Keep the source display list alive until every Python text record is materialized.
+    display_list = page.get_displaylist(annots=False)
+    textpage = fitz.TextPage(display_list.get_textpage(flags=flags))
     return textpage.extractRAWDICT() if raw else textpage.extractDICT()
 
 

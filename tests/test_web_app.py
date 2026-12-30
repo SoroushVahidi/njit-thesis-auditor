@@ -5324,3 +5324,26 @@ def test_ester_table_title_capitalization_and_period_advice_are_separate(
         assert ("use title case for this table title" in content) is capitalization, fmt
         period_action = "remove the final period from this list of tables entry"
         assert (period_action in content) is punctuation, fmt
+
+
+def test_production_upload_recovers_after_worker_exit(
+    client: tuple[TestClient, Any], tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import subprocess
+
+    browser, web = client
+    monkeypatch.setattr(web, "ENVIRONMENT_NAME", "production")
+    sample = tmp_path / "worker-sample.pdf"
+    _make_real_pdf(sample)
+    files = {"file": ("sample.pdf", sample.read_bytes(), "application/pdf")}
+    with patch.object(web.subprocess, "run", return_value=subprocess.CompletedProcess([], 1)):
+        rejected = browser.post("/audits", files=files, follow_redirects=False)
+    assert rejected.status_code == 303
+    failed = browser.get(rejected.headers["location"] + "/status").json()
+    assert failed["state"] == "failed"
+    uploaded = browser.post("/audits", files=files, follow_redirects=False)
+    assert uploaded.status_code == 303
+    job = uploaded.headers["location"]
+    assert browser.get(job + "/status").json()["state"] == "complete"
+    assert browser.get(job + "/download/json").json()["findings"]
+    assert browser.get(job + "/download/student-report.pdf").content.startswith(b"%PDF")
