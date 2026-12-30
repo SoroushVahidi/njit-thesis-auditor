@@ -2516,6 +2516,8 @@ def _apply_toc_alignment_presentation(
         return finding, False
     comment = p018_short_likely_problem(finding.issue_type)
     suggested_fix = p018_short_suggested_fix(finding.issue_type, finding.suggested_fix)
+    if finding.issue_type == "misaligned_page_number_column" and details.get("suggested_fix"):
+        suggested_fix = details["suggested_fix"]
     page_label = str(finding.page) if finding.page is not None else None
     section_label = _section_label_from_details(details) or "Table of Contents"
     location_label = finding.location_label

@@ -104,10 +104,11 @@ def _opening_roles(text: str) -> list[int]:
         return []
     # The explanation of a contribution may mention a different person or job.
     opening = re.sub(r",\s*(?:who|whom|whose)\b[^,]*,\s*", " ", opening, flags=re.I)
-    recipient = re.split(
-        r"\b(?:who|whose|whom)\b|\bfor\s+(?:providing|giving|helping|their|his|her|its)\b",
-        opening, maxsplit=1, flags=re.IGNORECASE,
-    )[0]
+    clauses = re.split(r"\band\s+(?=(?:my|our|the)\b)", opening, flags=re.I)
+    recipient = " and ".join(
+        re.split(r"\b(?:who|whose|whom|for)\b", clause, maxsplit=1, flags=re.I)[0]
+        for clause in clauses
+    )
     roles = [
         index for index, (_, pattern) in enumerate(_ACKNOWLEDGEMENT_ROLES)
         if re.search(pattern, recipient if index in {0, 1, 4} else opening, re.IGNORECASE)

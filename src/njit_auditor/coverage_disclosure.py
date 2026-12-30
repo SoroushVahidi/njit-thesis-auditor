@@ -142,11 +142,14 @@ COVERAGE_AREAS: tuple[CoverageArea, ...] = (
         key="acknowledgements",
         title="Acknowledgements",
         status="partial",
-        checked="Heading spelling and paragraph indentation.",
+        checked=(
+            "Heading spelling, paragraph indentation and the order and separation of explicitly "
+            "named advisor and committee recipients."
+        ),
         manual=(
-            "Paragraph order (advisor, committee, technical support, funding with "
-            'grant numbers, colleagues, family); full names; "Advisor" and '
-            '"Committee Members" capitalized.'
+            "Check subsequent paragraphs for applicable support, funding and grant numbers, "
+            'colleagues or family. Verify full names and that "Advisor" and '
+            '"Committee Members" are capitalized.'
         ),
         rule_ids=("P038", "P043"),
     ),

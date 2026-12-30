@@ -112,7 +112,7 @@ def test_p078_source_line_has_highlight_geometry(tmp_path: Path) -> None:
     finding = next(
         f for f in check_pdf_abstract_keywords(model) if f.details.get("pronoun") == "we"
     )
-    assert finding.details["highlight_scope"] == "line"
+    assert finding.details["highlight_scope"] == "word"
     x0, y0, x1, y1 = map(float, finding.details["bbox"].split(","))
     assert x0 < x1 and 100 < y0 < y1 < 150
 
@@ -250,3 +250,17 @@ def test_p078_finding_details_fields(tmp_path: Path) -> None:
         elif f.details.get("issue_type") == _FP:
             assert "pronoun" in f.details
             assert f.details["source_q_rule_ids"] == "Q005"
+
+@pytest.mark.parametrize("section,expected", [("", [2]), ("ACKNOWLEDGMENTS", [])])
+def test_roman_designator_and_abstract_continuation(section: str, expected: list[int]) -> None:
+    with fitz.open() as doc:
+        page = doc.new_page()
+        page.insert_text((240, 90), "ABSTRACT")
+        page.insert_text((108, 140), "Type I error was measured.")
+        page = doc.new_page()
+        if section:
+            page.insert_text((230, 90), section)
+        page.insert_text((108, 150), "We repeated the trial.")
+        findings = check_pdf_abstract_keywords(load_pdf_layout(doc.tobytes()))
+    assert [f.page for f in findings] == expected
+    assert all(f.details["pronoun"] == "we" for f in findings)

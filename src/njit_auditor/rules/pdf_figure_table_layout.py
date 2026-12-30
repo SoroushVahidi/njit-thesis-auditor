@@ -519,6 +519,10 @@ def check_pdf_figure_table_layout(pdf_document: PdfDocument) -> list[AuditFindin
                 continue
             text_bbox = _union_bbox(primary)
             ink_lines = [line for block in primary for line in block.lines if line.text.strip()]
+            for i, row in enumerate(ink_lines):
+                if re.match(r"^Notes?\s*:", row.text.strip(), re.I) and i:
+                    ink_lines = ink_lines[:i]
+                    break
             content_bbox = BBox(
                 x0=min(line.bbox.x0 for line in ink_lines),
                 y0=min(line.bbox.y0 for line in ink_lines),
@@ -568,6 +572,16 @@ def check_pdf_figure_table_layout(pdf_document: PdfDocument) -> list[AuditFindin
             )
             if len(vector_above) + len(vector_below) == 1:
                 graphic_above, graphic_below = vector_above, vector_below
+        enclosing = [
+            form for form in page.vector_graphics
+            if graphic_above and all(
+                form.bbox.x0 - 1 <= image.bbox.x0 and image.bbox.x1 <= form.bbox.x1 + 1
+                and form.bbox.y0 - 1 <= image.bbox.y0 and image.bbox.y1 <= form.bbox.y1 + 1
+                for image in graphic_above
+            ) and form.bbox.y1 <= caption_bbox.y0 + CAPTION_BODY_GAP_PT
+        ]
+        if len(enclosing) == 1:
+            graphic_above = enclosing
         primary_graphic = _select_graphic_cluster(reading_frame, graphic_above)
         primary = _select_body_cluster(above)
         wrong_side_graphic = _select_graphic_cluster(reading_frame, graphic_below)

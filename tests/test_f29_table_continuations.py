@@ -307,7 +307,7 @@ def test_finding_ids_and_highlight_pages_are_preserved(tmp_path: Path) -> None:
             assert list(pdf[0].annots() or [])
             note_findings = [f for f in output["findings"] if f["page"] == 2]
             assert [f["details"]["issue_type"] for f in note_findings] == [
-                "table_notes_continue_separately"
+                "continued_table_missing_numbered_label", "table_notes_continue_separately"
             ]
             assert list(pdf[1].annots() or [])
             rectangles.append([tuple(a.rect) for a in pdf[0].annots() or []])

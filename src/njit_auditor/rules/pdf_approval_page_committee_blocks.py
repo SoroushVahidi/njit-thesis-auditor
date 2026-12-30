@@ -284,7 +284,7 @@ def _member_fields(
         match = _MEMBER_FIELD_RE.match(line.text)
         if not match or line.bbox.y0 - role.bbox.y0 > 50:
             continue
-        value = match[2].strip(" _—–-")
+        value = match[2].strip(" .…_—–-")
         if not value and line.baseline_y is not None:
             adjacent = sorted(
                 (other for other in lines if other.bbox.x0 >= line.bbox.x1
@@ -293,7 +293,7 @@ def _member_fields(
                 key=lambda other: other.bbox.x0,
             )
             if adjacent:
-                candidate = adjacent[0].text.strip(" _—–-")
+                candidate = adjacent[0].text.strip(" .…_—–-")
                 if not re.match(r"^[^:]{1,40}:", candidate) and not _is_signature_label(candidate):
                     value = candidate
         if not value and index + 1 < len(lines):

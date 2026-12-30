@@ -310,6 +310,10 @@ def _is_section_heading_line(line: PdfTextLine) -> bool:
     # Some PDFs join the visible gaps between a numbered run-in heading, its
     # bold title, and regular prose into one string. Use the retained spans
     # to identify the heading boundary without exempting numeric-led prose.
+    if len(line.spans) >= 2 and line.spans[0].bold and not line.spans[1].bold:
+        if re.fullmatch(r"(?:figure|table)\s+\d+(?:[.-]\d+)*[.:]?", line.spans[0].text.strip(),
+                        re.IGNORECASE):
+            return True
     if len(line.spans) < 3:
         return False
     number, title, prose = line.spans[:3]
@@ -773,6 +777,10 @@ def check_pdf_indentation(pdf_document: PdfDocument) -> list[AuditFinding]:
     findings: list[AuditFinding] = []
     excluded_pages = _find_excluded_page_numbers(pdf_document)
 
+    from njit_auditor.rules.pdf_caption_continuations import locate_page_caption_end
+    from njit_auditor.rules.pdf_captions import detect_caption_lines
+
+    captions = detect_caption_lines(pdf_document)
     for page in pdf_document.pages:
         if page.page_number in excluded_pages:
             continue
@@ -833,9 +841,25 @@ def check_pdf_indentation(pdf_document: PdfDocument) -> list[AuditFinding]:
             measure_ruled_table_boxes(pdf_document.pdf_source, page)
             if len(page.horizontal_rules) >= 3 else ()
         )
+        caption_lines = {
+            (line.bbox.y0, line.bbox.x0)
+            for caption in captions if caption.page_number == page.page_number
+            and caption.context == "body"
+            if (end := locate_page_caption_end(page, caption)) is not None
+            for line in end.lines
+        }
         for idx, paragraph, indent_pt in paragraph_data:
+            if (paragraph[0].bbox.y0, paragraph[0].bbox.x0) in caption_lines:
+                continue
             if indent_pt >= STRONG_INDENT_THRESHOLD_PT:
                 seen_indented_paragraph = True
+            first_box = paragraph[0].bbox
+            if any(
+                g.bbox.x0 <= first_box.x0 and first_box.x1 <= g.bbox.x1
+                and g.bbox.y0 <= first_box.y0 and first_box.y1 <= g.bbox.y1
+                for g in page.vector_graphics
+            ):
+                continue
             if _paragraph_inside_ruled_table(paragraph, tables):
                 continue
             if idx in heading_exempt and indent_pt >= STRONG_INDENT_THRESHOLD_PT:

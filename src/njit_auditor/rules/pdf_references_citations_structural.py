@@ -66,9 +66,8 @@ import re
 import statistics
 
 from njit_auditor.models import AuditFinding, Severity
-from njit_auditor.pdf_layout import open_pdf_source
 from njit_auditor.pdf_models import BBox, PdfDocument, PdfPage, PdfTextLine, format_bbox_detail
-from njit_auditor.rules.pdf_citation_dates import repeated_publication_date
+from njit_auditor.rules.pdf_citation_dates import date_highlights, repeated_publication_date
 from njit_auditor.rules.pdf_indentation import group_lines_into_paragraphs
 
 # ---------------------------------------------------------------------------
@@ -1083,56 +1082,53 @@ def _check_reference_dates_and_alignment(
 ) -> list[AuditFinding]:
     body_margin = _body_justification_margin(document, body_start, heading_page)
     findings: list[AuditFinding] = []
+    dated_entries: list[list[tuple[PdfPage, PdfTextLine]]] = []
+    pending: list[tuple[PdfPage, PdfTextLine]] = []
     for page in section:
-        if page.is_visually_landscape:
-            continue
-        entries, _ = _anchored_entries(_reference_rows(page, heading_page))
-        if not entries:
-            continue
-        for index, entry in enumerate(entries):
-            duplicate = repeated_publication_date([row.text for row in entry])
-            if duplicate is None:
-                continue
-            marker = _NUMBERED_ENTRY_RE.match(entry[0].text)
-            label = (next(value for value in marker.groups() if value)
-                     if marker else f"{index + 1} on this page")
-            boxes: list[str] = []
-            try:
-                with open_pdf_source(document.pdf_source) as source:
-                    physical = page.original_page_index
-                    pdf_page = source[physical if physical is not None else page.page_number - 1]
-                    for row_index, fragment in duplicate.fragments:
-                        row_box = entry[row_index].bbox
-                        hits = [rect for rect in pdf_page.search_for(fragment)
-                                if abs(rect.y0 - row_box.y0) < 3
-                                and rect.x0 >= row_box.x0 - 1 and rect.x1 <= row_box.x1 + 1]
-                        if len(hits) == 1:
-                            boxes.append(format_bbox_detail(tuple(hits[0])))
-            except (OSError, ValueError, RuntimeError, IndexError):
-                pass
-            details = {
-                "issue_type": "references_publication_date_repeated",
-                "entry_index": str(index),
-                "affected_entry_count": "1",
-                "confidence": "high",
-                "suggested_fix": (
-                    f"In reference {label}, keep {duplicate.date} after the authors. "
-                    "Remove the second publication date from the venue details."
-                ),
-            }
-            if boxes:
-                details.update(bbox=boxes[0], highlight_bboxes=" | ".join(boxes))
-            findings.append(AuditFinding(
-                rule_id=_RULE_ID,
-                severity=Severity.WARNING,
-                page=page.page_number,
-                message=f"Reference {label} repeats the publication date {duplicate.date}.",
-                details=details,
-            ))
+        rows = [] if page.is_visually_landscape else _reference_rows(page, heading_page)
+        entries, _ = _anchored_entries(rows)
+        starts = [i for i, row in enumerate(rows) if _NUMBERED_ENTRY_RE.match(row.text)]
+        if starts:
+            if pending and starts[0] and page.page_number == pending[-1][0].page_number + 1:
+                previous = _NUMBERED_ENTRY_RE.match(pending[0][1].text)
+                current = _NUMBERED_ENTRY_RE.match(rows[starts[0]].text)
+                if previous and current and (
+                    int(next(g for g in current.groups() if g))
+                    == int(next(g for g in previous.groups() if g)) + 1
+                    and all(row.bbox.x0 > pending[0][1].bbox.x0 for row in rows[:starts[0]])
+                ):
+                    pending.extend((page, row) for row in rows[:starts[0]])
+            for start, end in zip(starts, starts[1:] + [len(rows)], strict=True):
+                pending = [(page, row) for row in rows[start:end]]
+                dated_entries.append(pending)
+        else:
+            pending = []
+            dated_entries.extend([(page, row) for row in entry] for entry in entries)
         if body_margin is not None:
             alignment = _check_reference_alignment(page, entries, body_margin)
             if alignment is not None:
                 findings.append(alignment)
+
+    for index, located in enumerate(dated_entries):
+        duplicate = repeated_publication_date([row.text for _, row in located])
+        if duplicate is None:
+            continue
+        marker = _NUMBERED_ENTRY_RE.match(located[0][1].text)
+        label = next(g for g in marker.groups() if g) if marker else "on this page"
+        page = located[duplicate.fragments[-1][0]][0]
+        fragments = [(located[i][1].bbox, text) for i, text in duplicate.fragments
+                     if located[i][0].page_number == page.page_number]
+        action = duplicate.correction()
+        findings.append(AuditFinding(
+            rule_id=_RULE_ID, severity=Severity.WARNING, page=page.page_number,
+            message=f"Reference {label} repeats the publication date {duplicate.date}.",
+            details={
+                "issue_type": "references_publication_date_repeated",
+                "entry_index": str(index), "affected_entry_count": "1", "confidence": "high",
+                "suggested_fix": f"In reference {label}, {action[0].lower()}{action[1:]}",
+                **date_highlights(document, page, fragments),
+            },
+        ))
     return findings
 
 

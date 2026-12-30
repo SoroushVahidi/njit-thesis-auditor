@@ -125,6 +125,10 @@ def test_list_type_requires_a_complete_number(tmp_path: Path) -> None:
 @pytest.mark.parametrize(
     "rows,expected",
     [
+        (["A. Sample. 2024. Studying Station Noise.",
+          "Journal of Synthetic Examples 4, 2 (Nov. 2024)", "8–15."], 1),
+        (["A. d’Example and B. (Jay) Writer. 2024. A study of “wide noise”.",
+          "Journal of Synthetic Examples 4, Article abcd54 (June 2024)."], 1),
         (["A. Sample and B. Writer. 2024. A Study of Noise.",
           "Journal of Synthetic Examples 4, 2 (2024), 8–15."], 1),
         (["[1] A. Sample. 2024. A Study of Noise.",

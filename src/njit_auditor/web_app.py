@@ -1329,10 +1329,11 @@ def _atomic_public_card_dict(
     card["parent_rule_id"] = spec.get("parent_rule_id", "")
     card["source_q_rule_ids"] = list(spec.get("source_q_rule_ids", ()) or ())
     card["issue_types"] = list(spec.get("issue_types", ()) or ())
-    # The R036 inter-entry spacing REPORT path is disabled after Ester's
-    # rejected findings. Preserve these requirement cards without implying
-    # that a PDF audit currently checks them.
-    card["manual_review_only"] = spec["id"] in {"P018I", "P018L", "P018O"}
+    if spec["id"] in {"P018I", "P018L", "P018O"}:
+        card["what_it_checks"] = (
+            "The auditor flags a short gap between separate entries when measured spacing "
+            "on the page establishes the expected gap. Review ambiguous pairs manually."
+        )
     return card
 
 

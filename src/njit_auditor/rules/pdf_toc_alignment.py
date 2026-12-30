@@ -2216,6 +2216,19 @@ def _add_entry_consistency_findings(
             )
             if recovered:
                 details = page_issue_findings["misaligned_page_number_column"].details
+                labels = []
+                for entry, delta in zip(entries_with_page_num, deltas, strict=True):
+                    if delta <= RIGHT_EDGE_TOLERANCE_PT:
+                        continue
+                    prefix = re.match(r"^(?:(?:Figure|Table)\s+)?(\d+(?:\.\d+)+)\b",
+                                      entry.cleaned_text, re.I)
+                    if prefix and entry.page_number_token:
+                        labels.append(f"{prefix[1]} (page {entry.page_number_token})")
+                if len(labels) == misaligned_count and len(labels) > 1:
+                    details["suggested_fix"] = (
+                        "Align the page numbers for entries " + ", ".join(labels)
+                        + " with the other numbers in the right-hand column."
+                    )
                 if worst_entry in recovered:
                     details["bbox"] = format_bbox_detail(recovered[worst_entry].bbox)
                     if worst_entry.page_number_token is not None:

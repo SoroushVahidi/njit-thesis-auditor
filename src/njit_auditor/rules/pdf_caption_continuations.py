@@ -234,6 +234,19 @@ def locate_page_caption_end(page: PdfPage, start: CaptionLine) -> PageCaptionEnd
         previous_text = normalize_caption_text(previous.text)
         phrase = _continues_phrase(previous_text, text)
 
+        if (
+            next_block == block + 1 and phrase
+            and following.bbox.x0 >= previous.bbox.x1 - previous.bbox.height / 2
+            and abs(following.bbox.y0 - previous.bbox.y0) <= previous.bbox.height / 3
+            and next_row is not None and rows[index + 2][0] == next_block
+            and abs(next_row.bbox.x0 - first.bbox.x0) <= 2
+            and 0 < next_row.bbox.y0 - following.bbox.y0 <= 1.5 * following.bbox.height
+            and not _caption_boundary(next_row) and not _heading(next_row)
+        ):
+            # A subscript can divide one caption row between extraction blocks.
+            owned.extend((following, next_row))
+            index += 2
+            continue
         if block == next_block and _is_caption_continuation_line(previous, following):
             # A short line, with ample room before the opposite margin, does
             # not mechanically wrap to a new capitalized sentence. Elsewhere

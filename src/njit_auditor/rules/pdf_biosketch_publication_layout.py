@@ -33,8 +33,8 @@ from dataclasses import dataclass
 from statistics import median as _median
 
 from njit_auditor.models import AuditFinding, Severity
-from njit_auditor.pdf_models import PdfDocument, PdfPage, PdfTextLine, format_bbox_detail
-from njit_auditor.rules.pdf_citation_dates import repeated_publication_date
+from njit_auditor.pdf_models import BBox, PdfDocument, PdfPage, PdfTextLine, format_bbox_detail
+from njit_auditor.rules.pdf_citation_dates import date_highlights, repeated_publication_date
 from njit_auditor.rules.pdf_frontmatter_heading_gate import find_gate_heading_page_and_y
 
 HANGING_THRESHOLD_PT = 12.0
@@ -348,6 +348,10 @@ def check_pdf_biosketch_publication_layout(
         duplicate = repeated_publication_date([row.text for row in entry])
         if duplicate is None:
             continue
+        fragments = [
+            (BBox(x0=entry[i].x0, y0=entry[i].y0, x1=entry[i].x1, y1=entry[i].y1), text)
+            for i, text in duplicate.fragments
+        ]
         findings.append(
             AuditFinding(
                 rule_id="P045",
@@ -357,13 +361,9 @@ def check_pdf_biosketch_publication_layout(
                 details={
                     "issue_type": "biosketch_publication_date_repeated",
                     "entry_index": str(entry_index),
-                    "bbox": _rows_bbox([entry[0]]),
-                    "highlight_bboxes": _rows_bbox([entry[duplicate.fragments[-1][0]]]),
+                    **date_highlights(pdf_document, page, fragments),
                     "confidence": "high",
-                    "suggested_fix": (
-                        f"Keep {duplicate.date} after the authors. Remove the repeated venue date. "
-                        "Keep distinct dates and needed date precision."
-                    ),
+                    "suggested_fix": duplicate.correction(),
                 },
             )
         )

@@ -676,7 +676,7 @@ _RULE_ISSUE_EXPLANATIONS: dict[tuple[str, str], str] = {
         "The figure description continues across a page break."
     ),
     ("P017", "table_notes_continue_separately"): (
-        "The table notes continue below a repeated header on the next page."
+        "The notes on this page continue the table from the preceding page."
     ),
     ("P018", "toc_references_named_bibliography"): (
         "The Table of Contents calls the references section Bibliography."

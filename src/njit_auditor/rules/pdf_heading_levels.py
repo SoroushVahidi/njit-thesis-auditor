@@ -736,6 +736,17 @@ def _check_line(
                 if example:
                     finding.details["corrected_example"] = example
                     finding.details["corrected_from"] = original
+                    ranges = [
+                        f"{word.start()},{word.end()}"
+                        for word, corrected in zip(re.finditer(r"\S+", original),
+                                                   example.split(), strict=True)
+                        if word[0] != corrected
+                    ]
+                    finding.details.update(
+                        _title_case_text=original,
+                        _title_case_bbox=format_bbox_detail(finding_bbox),
+                        _title_case_ranges=" | ".join(ranges),
+                    )
                 results.append(finding)
             # Level 4/5: heading text should end with a period.
             if (

@@ -15,6 +15,7 @@ from __future__ import annotations
 import re
 
 from njit_auditor.models import AuditFinding, Severity
+from njit_auditor.pdf_layout import open_pdf_source
 from njit_auditor.pdf_models import PdfDocument, PdfPage, PdfTextLine, format_bbox_detail
 from njit_auditor.rules.latex_abstract import PHD_WORD_LIMIT, count_abstract_words
 from njit_auditor.rules.pdf_headings import normalize_heading_text
@@ -111,45 +112,74 @@ _PDF_FIRST_PERSON_OTHER_RE = re.compile(
 
 
 def check_pdf_abstract_keywords(pdf_document: PdfDocument) -> list[AuditFinding]:
-    """Emit P078 warnings for Q004 forbidden terms and Q005 first-person pronouns
-    found in the Abstract page body text only.
-
-    Scoped to the single Abstract page via existing helpers; does not scan body,
-    references, TOC, or other sections.
-    """
-    abstract_page: PdfPage | None = None
-    for page in pdf_document.pages:
-        if _page_has_abstract_heading(page):
-            abstract_page = page
-            break
-    if abstract_page is None:
-        return []
-
-    body_lines = _abstract_body_lines(abstract_page)
-    if not body_lines:
-        return []
+    """Check abstract pages through the next identifiable section or title page."""
+    from njit_auditor.rules.pdf_abstract_indentation import _body_after_title_byline
 
     findings: list[AuditFinding] = []
+    started = False
+    for page in pdf_document.pages:
+        lines = [line for block in page.text_blocks for line in block.lines if line.text.strip()]
+        if not started:
+            heading = next((i for i, line in enumerate(lines)
+                            if _normalized_heading(line) == _ABSTRACT_HEADING), None)
+            if heading is None:
+                continue
+            started = True
+            lines = lines[heading + 1:]
+            lines = _body_after_title_byline(lines) or lines
+        elif any(_normalized_heading(line) == "BY" for line in lines[:12]):
+            break
+        stop = next((i for i, line in enumerate(lines) if (
+            _normalized_heading(line) in _NEXT_SECTION_HEADINGS
+            or _normalized_heading(line) in {"REFERENCES", "TITLE PAGE", "LIST OF FIGURES",
+                                             "LIST OF TABLES", "APPENDIX", "BIBLIOGRAPHY"}
+            or re.match(r"^CHAPTER\s+\d+\b", _normalized_heading(line))
+        )), len(lines))
+        findings.extend(_page_keywords(pdf_document, page, lines[:stop]))
+        if stop < len(lines) or not lines:
+            break
+    return findings
 
-    def match_details(line: PdfTextLine) -> dict[str, str]:
-        # A line box identifies the source line without claiming word-level
-        # precision that the ordinary PDF layout model does not contain.
+
+def _page_keywords(
+    document: PdfDocument, abstract_page: PdfPage, body_lines: list[PdfTextLine],
+) -> list[AuditFinding]:
+    findings: list[AuditFinding] = []
+
+    def match_details(line: PdfTextLine, match: re.Match[str]) -> dict[str, str]:
+        try:
+            with open_pdf_source(document.pdf_source) as pdf:
+                index = abstract_page.original_page_index
+                physical = pdf[index if index is not None else abstract_page.page_number - 1]
+                box = line.bbox
+                words = physical.get_text("words", clip=(box.x0-1, box.y0-1, box.x1+1, box.y1+1))
+                tokens = [w for w in words if w[4].strip(".,:;!?()[]") == match[0]]
+                occurrence = re.compile(r"\b" + re.escape(match[0]) + r"\b")
+                if len(tokens) == len(occurrence.findall(line.text)):
+                    index = len(occurrence.findall(line.text[:match.start()]))
+                    return {"bbox": format_bbox_detail(tuple(tokens[index][:4])),
+                            "highlight_scope": "word"}
+        except (IndexError, OSError, RuntimeError, ValueError):
+            pass
         if line.bbox.width > 0 and line.bbox.height > 0:
             return {"bbox": format_bbox_detail(line.bbox), "highlight_scope": "line"}
         return {"highlight_unavailable": "source_line_has_no_geometry"}
 
-    term_lines: dict[str, PdfTextLine] = {}
-    pronoun_lines: dict[str, PdfTextLine] = {}
+    term_lines: dict[str, tuple[PdfTextLine, re.Match[str]]] = {}
+    pronoun_lines: dict[str, tuple[PdfTextLine, re.Match[str]]] = {}
     for line in body_lines:
         for match in _PDF_FORBIDDEN_WORD_RE.finditer(line.text):
-            term_lines.setdefault(match.group(1).lower(), line)
+            term_lines.setdefault(match.group(1).lower(), (line, match))
         for match in _PDF_FIRST_PERSON_I_RE.finditer(line.text):
-            pronoun_lines.setdefault(match.group(0).lower(), line)
+            if re.search(r"\b(?:type|phase|stage|class|group|part)\s+$",
+                         line.text[:match.start()], re.I):
+                continue
+            pronoun_lines.setdefault(match.group(0).lower(), (line, match))
         for match in _PDF_FIRST_PERSON_OTHER_RE.finditer(line.text):
             # US is the ordinary country abbreviation, not the pronoun us.
             if match.group(1) == "US":
                 continue
-            pronoun_lines.setdefault(match.group(1).lower(), line)
+            pronoun_lines.setdefault(match.group(1).lower(), (line, match))
 
     for term in sorted(term_lines):
         findings.append(
@@ -167,7 +197,7 @@ def check_pdf_abstract_keywords(pdf_document: PdfDocument) -> list[AuditFinding]
                     "source_q_rule_ids": "Q004",
                     "triage_tier": "check",
                     "confidence": "medium",
-                    **match_details(term_lines[term]),
+                    **match_details(*term_lines[term]),
                 },
             )
         )
@@ -188,7 +218,7 @@ def check_pdf_abstract_keywords(pdf_document: PdfDocument) -> list[AuditFinding]
                     "source_q_rule_ids": "Q005",
                     "triage_tier": "check",
                     "confidence": "medium",
-                    **match_details(pronoun_lines[pronoun]),
+                    **match_details(*pronoun_lines[pronoun]),
                 },
             )
         )

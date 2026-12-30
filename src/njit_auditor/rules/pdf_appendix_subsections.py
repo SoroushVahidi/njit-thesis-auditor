@@ -390,15 +390,31 @@ def _toc_title(entry: TocEntryLine, *, has_folio: bool) -> str:
     return _TRAILING_LEADERS_RE.sub("", text).rstrip()
 
 
-def _toc_appendix(entry: TocEntryLine) -> tuple[str | None, tuple[int, float]] | None:
+def _toc_appendix(
+    rows: list[TocEntryLine], index: int,
+) -> tuple[str | None, tuple[int, float]] | None:
+    entry = rows[index]
     folio = _toc_folio(entry)
-    if folio is None:
-        return None
-    text = _toc_title(entry, has_folio=True)
+    text = _toc_title(entry, has_folio=folio is not None)
     match = _TOC_APPENDIX_RE.match(text)
     if match is None or _NUMBERED_APPENDIX_TAIL_RE.match(text[match.end():].lstrip()):
         return None
-    return (match[1].upper() if match[1] else None), folio
+    previous = entry
+    for row in rows[index + 1:index + LOGICAL_WRAP_MAX_ROWS]:
+        if folio is not None:
+            break
+        if (
+            row.line.bbox.y0 - previous.line.bbox.y0 > LOGICAL_WRAP_Y_GAP_PT
+            or row.indent_x < entry.indent_x + LOGICAL_WRAP_MIN_INDENT_PT
+            or TOP_LEVEL_TOC_WORD_PREFIX_RE.match(row.cleaned_text)
+            or _OTHER_ROOT_RE.match(row.cleaned_text)
+            or _SECTION_START_RE.match(row.cleaned_text)
+            or _SUBSECTION_START_RE.match(row.cleaned_text)
+        ):
+            return None
+        folio = _toc_folio(row)
+        previous = row
+    return ((match[1].upper() if match[1] else None), folio) if folio is not None else None
 
 
 def _toc_logical_subsection(
@@ -444,8 +460,8 @@ def _toc_findings(
             for context in run.contexts
         }
         counts = Counter(
-            parent[0] for rows in pages.values() for row in rows
-            if (parent := _toc_appendix(row)) is not None
+            parent[0] for rows in pages.values() for index in range(len(rows))
+            if (parent := _toc_appendix(rows, index)) is not None
         )
         owner = None
         for page, rows in pages.items():
@@ -456,7 +472,7 @@ def _toc_findings(
                 text = row.cleaned_text
                 if TOP_LEVEL_TOC_WORD_PREFIX_RE.match(text) or _OTHER_ROOT_RE.match(text):
                     owner = None
-                    parent = _toc_appendix(row)
+                    parent = _toc_appendix(rows, index)
                     if parent is not None:
                         label, (folio, column) = parent
                         letter = label or "A"

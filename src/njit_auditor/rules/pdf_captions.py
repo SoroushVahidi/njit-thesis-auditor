@@ -617,16 +617,62 @@ def check_pdf_captions(pdf_document: PdfDocument) -> list[AuditFinding]:
         findings.append(finding)
 
     from njit_auditor.pdf_table_continuations import recognize_table_continuations
+    from njit_auditor.rules.pdf_toc_alignment import (
+        detect_toc_like_pages,
+        extract_toc_logical_entry_lines,
+    )
 
-    for table in recognize_table_continuations(pdf_document):
+    tables = recognize_table_continuations(pdf_document)
+    list_rows = [
+        (context.page.page_number, entry)
+        for context in (detect_toc_like_pages(pdf_document) if tables else [])
+        if context.page_type == "list_of_tables"
+        for entry in extract_toc_logical_entry_lines(context)
+    ]
+    for table in tables:
         table_start, table_end = table.fragments
+        number = re.escape(table.number)
+        matching = [(page, entry) for page, entry in list_rows
+                    if re.match(rf"^(?:Table\s+)?{number}\s", entry.cleaned_text, re.I)]
+        continued = re.compile(rf"^(?:Table\s+)?{number}\s+\(continued\)", re.I)
+        if any(entry.page_number_token == table_start.document_page_label
+               and not continued.match(entry.cleaned_text) for _, entry in matching):
+            for page_number, entry in matching:
+                if (entry.page_number_token == table_end.document_page_label
+                        and continued.match(entry.cleaned_text)):
+                    findings.append(AuditFinding(
+                        rule_id="P017", severity=Severity.WARNING, page=page_number,
+                        message=f"The List of Tables repeats continued Table {table.number}.",
+                        details={
+                            "issue_type": "continued_table_repeated_list_entry",
+                            "bbox": format_bbox_detail(entry.line.bbox),
+                            "suggested_fix": (
+                                f"Keep only the initial entry for Table {table.number} in the "
+                                "list. Retain the continuation label in the body."
+                            ),
+                        },
+                    ))
+        if table.association == "notes":
+            findings.append(AuditFinding(
+                rule_id="P017", severity=Severity.WARNING, page=table_end.page_number,
+                message=f"Continued Table {table.number} lacks its numbered continuation label.",
+                details={
+                    "issue_type": "continued_table_missing_numbered_label",
+                    "bbox": format_bbox_detail(table_end.parts[0].bbox),
+                    "suggested_fix": f"Add Table {table.number} (Continued) above the repeated "
+                    "header on this page.",
+                },
+            ))
         notes = [part for part in table_end.parts if part.role == "note"]
         if notes and not any(part.role == "cell" for part in table_end.parts):
             findings.append(AuditFinding(
                 rule_id="P017", severity=Severity.WARNING, page=table_end.page_number,
-                message=f"Notes for Table {table.number} continue on the next page.",
+                message=(f"Notes for Table {table.number} continue here from "
+                         f"page {table_start.page_number}."),
                 details={
                     "issue_type": "table_notes_continue_separately",
+                    "initial_page": str(table_start.page_number),
+                    "continuation_page": str(table_end.page_number),
                     "bbox": format_bbox_detail(notes[0].bbox),
                     "confidence": "medium",
                     "suggested_fix": (

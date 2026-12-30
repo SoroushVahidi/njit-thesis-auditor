@@ -232,17 +232,19 @@ def _rank_percentile(values: list[float], value: float) -> float:
 
 
 def _has_single_spaced_peer_gap(page_candidates: list[dict], index: int) -> bool:
-    """Require a measured wrap and a double-spaced peer gap on each side."""
-    if not 0 < index < len(page_candidates) - 1:
+    """Compare against two contiguous peer gaps, including at the page edges."""
+    if len(page_candidates) < 3:
         return False
-    previous, current, following = page_candidates[index - 1:index + 2]
+    start = max(0, min(index - 1, len(page_candidates) - 3))
+    window = page_candidates[start:start + 3]
+    current = page_candidates[index]
     pitch = current["local_single_line_pitch_pt"]
     if not current["has_same_role_wrap"] or not math.isclose(
         current["pitch_pt"], pitch, rel_tol=PITCH_TOLERANCE
     ):
         return False
     level = current["previous_level"]
-    for offset, pair in enumerate((previous, current, following), start=-1):
+    for offset, pair in enumerate(window, start=start - index):
         if (
             pair["entry_pair_index"] != current["entry_pair_index"] + offset
             or level == "unknown"
@@ -254,7 +256,7 @@ def _has_single_spaced_peer_gap(page_candidates: list[dict], index: int) -> bool
             return False
     return all(
         math.isclose(pair["pitch_pt"], 2 * pitch, rel_tol=PITCH_TOLERANCE)
-        for pair in (previous, following)
+        for pair in window if pair is not current
     )
 
 
@@ -543,7 +545,7 @@ def _build_finding(record: dict):
         "gap_points": f"{record['pitch_pt']:.1f}",
         "required_gap_points": f"{local_single_line_pitch * 2.0:.1f}",
         "local_single_line_pitch_points": f"{local_single_line_pitch:.1f}",
-        "gap_ratio": f"{record['normalized_ratio']:.2f}",
+        "gap_ratio": f"{record['pitch_pt'] / (2.0 * local_single_line_pitch):.2f}",
         "triage_tier": "high",
         "confidence": "medium",
         "source_q_rule_ids": SOURCE_Q_RULE_IDS_BY_SECTION[section_type],

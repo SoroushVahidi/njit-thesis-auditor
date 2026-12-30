@@ -50,7 +50,24 @@ def test_wrapped_entry_with_two_measured_peer_gaps(gap, neighbor, expected, heig
         finding, = findings
         assert finding.details["entry_pair_index"] == "1"
         assert finding.details["required_gap_points"] == "28.0"
+        assert finding.details["gap_ratio"] == "0.50"
         assert finding.details["bbox"]
         assert "1.2 Second entry" in finding.details["previous_entry_preview"]
         if height > gap:
             assert len(finding.details["highlight_bboxes"].split(" | ")) == 2
+
+@pytest.mark.parametrize("target", [0, 2])
+@pytest.mark.parametrize("gap,expected", [(14, 1), (28, 0)])
+def test_edge_pair_with_two_adjacent_peer_gaps(target, gap, expected):
+    rows = []
+    y = 150
+    for i in range(4):
+        if i == 1:
+            rows.append(_line("1.2 Second entry with a long title", y))
+            y += 14
+            rows.append(_line("continued on another line ......... 2", y, x0=142))
+        else:
+            rows.append(_line(f"1.{i+1} Synthetic Entry ......... {i+1}", y))
+        y += gap if i == target else 28
+    findings = check_pdf_toc_list_entry_spacing(_make_doc({1: rows}))
+    assert [int(f.details["entry_pair_index"]) for f in findings] == ([target] if expected else [])

@@ -590,3 +590,27 @@ def test_missing_character_geometry_has_no_highlight(tmp_path: Path) -> None:
     assert "bbox" not in finding.details
     report = audit_findings_to_json_dict([finding], {"audit_type": "pdf"})
     assert _highlight_boxes_by_page(report["findings"]) == {}
+
+@pytest.mark.parametrize("identifier", [".1", "A.1"])
+@pytest.mark.parametrize("wrapped", [True, False])
+def test_contents_ownership_after_wrapped_appendix_parent(
+    tmp_path: Path, identifier: str, wrapped: bool,
+) -> None:
+    path = tmp_path / "contents.pdf"
+    with pymupdf.open() as doc:
+        page = _page(doc, "TABLE OF CONTENTS")
+        _toc_line(page, "CHAPTER 1 INTRODUCTION", 145, "1")
+        if wrapped:
+            _toc_line(page, "APPENDIX SENSOR", 175)
+            _toc_line(page, "SPECIFICATIONS", 191, "6", x=126)
+        else:
+            _toc_line(page, "APPENDIX SENSOR SPECIFICATIONS", 175, "6")
+        _toc_line(page, identifier + " Measurement Procedure", 220, "7", x=126)
+        _toc_line(page, "REFERENCES", 260, "8")
+        _page(doc, "CHAPTER 1 INTRODUCTION")
+        _body_line(_page(doc, "APPENDIX"), identifier + " Measurement Procedure")
+        doc.save(path)
+    results = _subsections(_findings(path))
+    assert sorted(results) == (
+        [(1, "table of contents", "A.1"), (3, "body", "A.1")] if identifier == ".1" else []
+    )
