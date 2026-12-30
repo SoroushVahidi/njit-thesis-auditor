@@ -952,6 +952,10 @@ _RULE_ISSUE_EXPLANATIONS: dict[tuple[str, str], str] = {
         "single-line pitch measured within those entries. Reviewer guidance "
         "specifies double spacing between references."
     ),
+    ("P068", "approval_page_university_location_review"): (
+        "The affiliation line names a university without a recognizable location. "
+        "Check the city and state on the approval page for this external committee member."
+    ),
     ("P068", "approval_page_advisor_role_label_missing"): (
         "This means the Approval Page may be missing a recognizable advisor or "
         "committee role label such as 'Dissertation Advisor' or 'Major Professor'. "
