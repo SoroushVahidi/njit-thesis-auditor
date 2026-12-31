@@ -886,8 +886,9 @@ _EXPLANATION_TEMPLATES: dict[tuple[str, str], str] = {
     ),
     ("P088", "figure_number_malformed"): (
         "A figure caption on page {page} uses a malformed number with extra "
-        "concatenated segments. NJIT figure numbers follow a chapter.sequence "
-        "form such as 4.20. Correct the label and match the List of Figures."
+        "segments. Check for two joined automatic numbers. Compare the description "
+        "and printed page with the List of Figures, then check the surrounding "
+        "figures in this chapter before updating both locations."
     ),
     ("P088", "figure_number_duplicate"): (
         "A figure number on page {page} is repeated within the same chapter. "

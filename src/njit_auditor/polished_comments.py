@@ -724,7 +724,7 @@ _ISSUE_TEMPLATES: dict[tuple[str, str], str] = {
     ),
     ("P088", "figure_number_malformed"): (
         "Likely problem: A figure caption on page {page} uses a malformed number "
-        "with extra concatenated segments. Use a chapter.sequence label such as 4.20."
+        "with extra segments. Check the sequence within this chapter."
     ),
     ("P088", "figure_number_duplicate"): (
         "Likely problem: A figure number on page {page} is repeated within the same "

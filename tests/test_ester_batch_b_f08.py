@@ -578,3 +578,130 @@ def test_f08_combined_pdf_preserves_web_locations_and_highlights(tmp_path, token
     with fitz.open(output) as combined:
         text = " ".join(page.get_text() for page in list(combined)[1:])
         assert "R088" in text and "figure" in text.lower()
+
+
+def _number_check_pages(
+    *,
+    heading="CHAPTER 8",
+    folio="13",
+    entry="8.7",
+    description="Green boxes beside the dashed arrow.",
+    previous="8.6",
+    extra_list=(),
+    extra_body=(),
+    token="8.78.2",
+):
+    return [
+        (
+            "LIST OF FIGURES",
+            "ix",
+            [
+                (108, 140, "8.6 Solid circles inside the blue square .... 12"),
+                (108, 170, f"{entry} {description} .... 13"),
+                (108, 200, "8.8 Red triangles below the solid arrow .... 13"),
+                *extra_list,
+            ],
+        ),
+        (
+            heading,
+            "12",
+            [(108, 180, f"Figure {previous} Solid circles inside the blue square.")],
+        ),
+        (
+            None,
+            folio,
+            [
+                (108, 160, f"Figure {token} Green boxes beside the dashed arrow."),
+                (108, 340, "Figure 8.88.3 Red triangles below the solid arrow."),
+                *extra_body,
+            ],
+        ),
+    ]
+
+
+def test_malformed_advice_compares_each_caption_to_its_own_list_entry(tmp_path):
+    doc = _pdf(tmp_path, _number_check_pages())
+    findings = check_pdf_figure_number_structure(doc)
+    assert len(findings) == 2
+    view = build_report_view(audit_findings_to_json_dict(findings, {"audit_type": "pdf"}))
+    assert len(view.findings) == 2
+    for card, observed, listed in zip(
+        view.findings, ("8.78.2", "8.88.3"), ("8.7", "8.8"), strict=True
+    ):
+        assert card.has_highlight and card.page == 3
+        assert card.issue_type == "figure_number_malformed"
+        assert observed in card.suggested_fix
+        assert f"Figure {listed} in the List of Figures" in card.suggested_fix
+        assert "chapter.sequence" in card.suggested_fix
+        assert not card.suggested_fix.endswith("...")
+        for text in (card.polished_comment, card.detailed_explanation, card.suggested_fix):
+            assert "4.20" not in text
+            assert "arrow" not in text
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"heading": "CHAPTER 7"},
+        {"heading": None},
+        {"folio": None},
+        {"folio": "14"},
+        {"extra_list": [(108, 155, "8.4 An out-of-order list entry .... 12")]},
+        {"extra_list": [(108, 230, "Figure 8.7 Another shape near the solid arrow .... 14")]},
+        {"extra_body": [(300, 25, "17")]},
+        {"entry": "8.9"},
+        {"entry": "9.7"},
+        {"token": "8.79.2"},
+        {"description": "Green boxes beside the dashed arrow reversed."},
+        {"description": "Green boxes beside the solid arrow."},
+        {"previous": "8.5"},
+        {"extra_list": [(108, 230, "8.9 Green boxes beside the dashed arrow. .... 14")]},
+        {"extra_list": [(108, 230, "8.7 Another shape near the solid arrow .... 14")]},
+        {"extra_body": [(108, 470, "Figure 8.9 Green boxes beside the dashed arrow.")]},
+        {"extra_body": [(108, 470, "Figure 8.7 Another shape near the solid arrow.")]},
+    ],
+)
+def test_malformed_advice_keeps_warning_without_a_confirmed_sequence(tmp_path, change):
+    doc = _pdf(tmp_path, _number_check_pages(**change))
+    findings = check_pdf_figure_number_structure(doc)
+    malformed = [f for f in findings if f.details["issue_type"] == "figure_number_malformed"]
+    assert len(malformed) == 2
+    for finding in malformed:
+        assert finding.details["bbox"]
+        assert "listed_figure_number" not in finding.details
+        fix = finding.details["suggested_fix"]
+        assert finding.details["number_token"] in fix
+        assert "chapter.sequence" in fix and "List of Figures" in fix
+        assert "4.20" not in fix
+
+
+def test_list_cross_check_uses_full_multidigit_chapter_and_prefixed_entry(tmp_path):
+    doc = _pdf(
+        tmp_path,
+        [
+            (
+                "LIST OF FIGURES",
+                "xiv",
+                [
+                    (108, 140, "Figure 12.9 Sample circles in the upper row .... 108"),
+                    (108, 170, "Figure 12.10 Sample circles in the lower row .... 109"),
+                ],
+            ),
+            ("CHAPTER 12", "108", [(108, 145, "Figure 12.9 Sample circles in the upper row.")]),
+            (None, "109", [(108, 145, "Figure 12.1012.8 Sample circles in the lower row.")]),
+        ],
+    )
+    finding, = check_pdf_figure_number_structure(doc)
+    assert finding.details["listed_figure_number"] == "12.10"
+    assert "Figure 12.10 in the List of Figures" in finding.details["suggested_fix"]
+
+
+def test_malformed_without_list_keeps_complete_action_on_card(tmp_path):
+    doc = _pdf(tmp_path, _number_check_pages()[1:])
+    findings = check_pdf_figure_number_structure(doc)
+    view = build_report_view(audit_findings_to_json_dict(findings, {"audit_type": "pdf"}))
+    assert len(view.findings) == 2
+    for card in view.findings:
+        assert card.has_highlight
+        assert "matching entry in the List of Figures" in card.suggested_fix
+        assert card.suggested_fix.endswith("chapter.sequence number.")
