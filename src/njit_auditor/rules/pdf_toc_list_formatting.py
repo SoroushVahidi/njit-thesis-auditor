@@ -171,9 +171,9 @@ def _prose_case_counts(
 ) -> dict[str, tuple[int, int]]:
     """Count lowercase and uppercase mid-sentence words in regular prose.
 
-    This supports only two-word titles, which have just one noninitial word.
-    A common lowercase prose word can establish its ordinary usage; a word
-    repeatedly capitalized in prose stays ambiguous and is never changed.
+    Short titles may have just one noninitial major word. Repeated
+    lowercase prose use can establish ordinary usage. Repeated capitals
+    in prose keep the term ambiguous.
     """
     lowercase: Counter[str] = Counter()
     uppercase: Counter[str] = Counter()
@@ -198,6 +198,11 @@ def _prose_case_counts(
         word: (count, uppercase[word])
         for word, count in lowercase.items()
     }
+
+
+def _ordinary_in_prose(word: str, counts: dict[str, tuple[int, int]]) -> bool:
+    lowercase_count, uppercase_count = counts.get(word.lower(), (0, 0))
+    return lowercase_count >= 3 and uppercase_count <= 1
 
 
 def _level3_title_case_words(
@@ -233,10 +238,35 @@ def _level3_title_case_words(
         and len(capitalized) == 1
         and not words[0].endswith((":", ";", ".", "?", "!"))
     ):
-        lowercase_count, uppercase_count = prose_case_counts.get(capitalized[0].lower(), (0, 0))
-        if lowercase_count >= 3 and uppercase_count <= 1:
+        if _ordinary_in_prose(capitalized[0], prose_case_counts):
             return capitalized
     return []
+
+
+def _coordinated_toc_capital(
+    title: str,
+    proper_nouns: frozenset[str],
+    prose_case_counts: dict[str, tuple[int, int]],
+) -> list[str]:
+    """Check a pair of ordinary words joined by a lowercase conjunction.
+
+    Only the second word needs a case change. Require independent prose
+    evidence for both halves to avoid treating a paired name as a title.
+    """
+    words = title.split()
+    if len(words) != 3 or words[1] not in {"and", "or"}:
+        return []
+    for index in (0, 2):
+        word = words[index]
+        if (
+            not _SIMPLE_CAPITAL_WORD_RE.fullmatch(word)
+            or _keeps_capital(words, index, proper_nouns)
+            or is_minor_word(word)
+            or looks_like_acronym(word)
+            or not _ordinary_in_prose(word, prose_case_counts)
+        ):
+            return []
+    return [words[2]]
 
 
 def _obvious_not_all_caps(text: str) -> bool:
@@ -423,12 +453,13 @@ def _check_toc_page(
                 or abs(entry.page_number_right_x - page_number_edge) > 12.0
             ):
                 continue
-            colon = _sentence_case_colon(context, entry_index, match["title"], entry.line.bbox)
+            title = match.group("title")
+            colon = _sentence_case_colon(context, entry_index, title, entry.line.bbox)
             if colon:
                 findings.append(colon)
             capitalized = _level3_title_case_words(
-                match.group("title"), proper_nouns, prose_case_counts
-            )
+                title, proper_nouns, prose_case_counts
+            ) or _coordinated_toc_capital(title, proper_nouns, prose_case_counts)
             if not capitalized:
                 continue
             findings.append(AuditFinding(

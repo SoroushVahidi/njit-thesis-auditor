@@ -211,3 +211,75 @@ def test_highlighted_pdf_contains_visible_target(tmp_path: Path) -> None:
     with fitz.open(output) as highlighted:
         assert len(highlighted) == 1
         assert target in highlighted[0].get_text()
+
+
+_PAIR_PROSE = (
+    "The sampling and validation steps were recorded.",
+    "Further sampling can refine validation for this model.",
+    "Additional sampling made validation possible.",
+)
+
+
+@pytest.mark.parametrize("conjunction", ["and", "or"])
+def test_coordinated_major_words_use_independent_prose_evidence(conjunction: str) -> None:
+    title = f"1.1.2 Sampling {conjunction} Validation .... 5"
+    (finding,) = _level3_findings(_document(title, body_sentences=_PAIR_PROSE))
+    assert finding.details["source_q_rule_id"] == "Q051"
+    assert finding.details["capitalized_major_word_count"] == "1"
+    assert finding.details["entry_index"] == "3"
+    assert parse_highlight_bboxes_from_details(finding.details)
+
+
+@pytest.mark.parametrize("sentences", [
+    _PAIR_PROSE[:2],
+    tuple(s.replace("sampling", "testing") for s in _PAIR_PROSE),
+    tuple(s.replace("validation", "testing") for s in _PAIR_PROSE),
+    _PAIR_PROSE + ("The Sampling program opens.", "The Sampling program closes."),
+    _PAIR_PROSE + ("The Validation program opens.", "The Validation program closes."),
+])
+def test_coordinated_pair_needs_ordinary_usage_for_both_words(
+    sentences: tuple[str, ...],
+) -> None:
+    assert not _level3_findings(_document(
+        "1.1.2 Sampling and Validation .... 5", body_sentences=sentences,
+    ))
+
+
+@pytest.mark.parametrize("title", [
+    "Sampling and validation",
+    "Sampling of Validation",
+    "Sampling: And validation",
+    "Sampling AND Validation",
+    "Sampling and NASA",
+    "Sampling and Validation-2",
+    "Sampling and Validation in context",
+    "Sampling and Validation 3",
+])
+def test_coordinated_pair_excludes_other_syntax(title: str) -> None:
+    assert not _level3_findings(_document(f"1.1.2 {title} .... 5", body_sentences=_PAIR_PROSE))
+
+
+def test_colon_keeps_only_the_independent_subtitle_correction() -> None:
+    from njit_auditor.rules.pdf_toc_list_formatting import _coordinated_toc_capital
+
+    title = "Sampling: and Validation"
+    counts = {"sampling": (3, 0), "validation": (3, 0)}
+    assert not _coordinated_toc_capital(title, frozenset(), counts)
+    doc = _document(f"1.1.2 {title} .... 5", body_sentences=_PAIR_PROSE)
+    (finding,) = _level3_findings(doc)
+    assert finding.details["source_q_rule_id"] == "Q051"
+    assert finding.details["expected_or_reason"] == "word_after_colon_requires_capital"
+    assert finding.details["flagged_word"] == "and"
+    assert finding.details["corrected_word"] == "And"
+    assert "capitalized_major_word_count" not in finding.details
+
+
+def test_coordinated_pair_does_not_apply_to_figure_descriptions() -> None:
+    doc = _document(
+        "1.2 Sampling and Validation .... 5",
+        heading="LIST OF FIGURES",
+        body_sentences=_PAIR_PROSE,
+    )
+    assert not any(
+        f.details.get("entry_index") == "3" for f in check_pdf_toc_list_formatting(doc)
+    )
