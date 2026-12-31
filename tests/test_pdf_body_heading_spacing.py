@@ -350,3 +350,45 @@ def test_chapter_wrap_requires_separate_label_and_matching_title(doc: PdfDocumen
 
 def test_chapter_wrap_at_existing_width_boundary() -> None:
     assert len(check_pdf_body_heading_spacing(_chapter_wrap(right=522))) == 1
+
+
+def _fragmented_heading(*, last_start: float = 410, bold: bool = True) -> PdfDocument:
+    doc = _document()
+    block = doc.pages[0].text_blocks[1]
+    block.lines[1:] = [
+        _baseline_line("Synthetic title", 149, 270, 120, font="TestBold", bold=True),
+        _baseline_line("with justified", 280, 400, 120, font="TestBold", bold=True),
+        _baseline_line("word fragments", last_start, 540, 120, font="TestBold", bold=bold),
+    ]
+    return doc
+
+
+def test_justified_first_line_split_into_pdf_fragments() -> None:
+    (finding,) = check_pdf_body_heading_spacing(_fragmented_heading())
+    assert finding.details["bbox"] == "149.0,110.0,540.0,146.0"
+
+
+def test_mixed_weight_and_separate_columns_are_not_justified_titles() -> None:
+    assert not check_pdf_body_heading_spacing(_fragmented_heading(bold=False))
+    assert not check_pdf_body_heading_spacing(_fragmented_heading(last_start=500))
+
+
+def _inline_math_page(*, body_pitch: float = 24) -> PdfDocument:
+    doc = _document(body_pitch=body_pitch)
+    for line in doc.pages[0].text_blocks[-1].lines:
+        line.baseline_y = line.bbox.y0 + 10
+        line.spans.append(PdfTextSpan(text="x", bbox=line.bbox, size=10, font="TestMath"))
+    return doc
+
+
+def test_inline_math_preserves_prose_baseline_evidence() -> None:
+    (finding,) = check_pdf_body_heading_spacing(_inline_math_page())
+    assert finding.details["body_pitch_pt"] == "24.0"
+
+
+def test_inline_math_still_requires_double_spaced_prose_samples() -> None:
+    assert not check_pdf_body_heading_spacing(_inline_math_page(body_pitch=14))
+    doc = _inline_math_page()
+    for line in doc.pages[0].text_blocks[-1].lines[4:]:
+        line.baseline_y = None
+    assert not check_pdf_body_heading_spacing(doc)

@@ -102,33 +102,71 @@ def _bold(line: PdfTextLine) -> bool:
     return bool(spans) and all(span.bold for span in spans)
 
 
-def _body_metrics(rows: list[_Row]) -> tuple[float, float, float] | None:
-    """Return prose pitch, font size, and right edge from regular lines."""
-    prose = [
-        (row, font)
-        for row in rows
-        if len(row.lines) == 1
-        and len(row.text) >= 30
-        and not _bold(row.lines[0])
-        and (font := _font(row.lines[0])) is not None
-    ]
+def _pitch_metrics(
+    prose: list[tuple[float, float, tuple[str, float]]],
+) -> tuple[float, float, float] | None:
+    """Measure like-font pairs using either box tops or baselines, never a mix."""
     if len(prose) < 5:
         return None
     pitches: list[float] = []
     sizes: list[float] = []
     right_edges: list[float] = []
-    for (first, first_font), (second, second_font) in zip(prose, prose[1:]):
+    for (first, right, first_font), (second, _, second_font) in zip(prose, prose[1:]):
         if first_font != second_font:
             continue
-        pitch = second.bbox.y0 - first.bbox.y0
+        pitch = second - first
         size = first_font[1]
         if 1.7 * size <= pitch <= 2.5 * size:
             pitches.append(pitch)
             sizes.append(size)
-            right_edges.append(first.bbox.x1)
+            right_edges.append(right)
     if len(pitches) < 3:
         return None
     return median(pitches), median(sizes), median(right_edges)
+
+
+def _body_metrics(page: PdfPage, rows: list[_Row]) -> tuple[float, float, float] | None:
+    """Return prose pitch, font size, and right edge from regular lines."""
+    metrics = _pitch_metrics([
+        (row.bbox.y0, row.bbox.x1, font)
+        for row in rows
+        if len(row.lines) == 1
+        and len(row.text) >= 30
+        and not _bold(row.lines[0])
+        and (font := _font(row.lines[0])) is not None
+    ])
+    if metrics is not None:
+        return metrics
+    # Inline math can leave too few uniform-font lines. Use the same
+    # baseline evidence as the preceding-gap check on this page only.
+    return _pitch_metrics([
+        (sample.baseline, row.bbox.x1, (sample.font, sample.size))
+        for row in rows
+        if len(row.text) >= 30 and (sample := _prose_sample(row, page)) is not None
+    ])
+
+
+def _justified_title(row: _Row) -> PdfTextLine | None:
+    """Reassemble separately extracted words on a justified level-three row."""
+    number, *words = row.lines
+    if len(words) < 3 or not re.fullmatch(r"\d+\.\d+\.\d+\.?", number.text.strip()):
+        return None
+    font = _font(words[0])
+    if font is None or not all(
+        _bold(word) and _font(word) == font and word.line_dir in (None, (1.0, 0.0))
+        and any(char.isalpha() for char in word.text)
+        for word in words
+    ):
+        return None
+    gaps = [b.bbox.x0 - a.bbox.x1 for a, b in zip(words, words[1:])]
+    if min(gaps) <= 0 or max(gaps) > font[1] or max(gaps) - min(gaps) > _ROW_ALIGNMENT_PT:
+        return None
+    title = PdfTextLine(
+        text=" ".join(word.text.strip() for word in words),
+        spans=[span for word in words for span in word.spans],
+        bbox=_union([word.bbox for word in words]),
+    )
+    return _title_line(_Row((number, title), row.bbox))
 
 
 def _title_line(row: _Row) -> PdfTextLine | None:
@@ -392,12 +430,12 @@ def check_pdf_body_heading_spacing(pdf_doc: PdfDocument) -> list[AuditFinding]:
         if any(row.text.upper() in _EXCLUDED_PAGE_HEADINGS for row in rows):
             continue
         findings.extend(_check_level_three_preceding_spacing(pdf_doc.pdf_source, page, rows))
-        metrics = _body_metrics(rows)
+        metrics = _body_metrics(page, rows)
         if metrics is None:
             continue
         prose_pitch, prose_size, prose_right = metrics
         for index, (anchor, following) in enumerate(zip(rows, rows[1:])):
-            title = _title_line(anchor)
+            title = _title_line(anchor) or _justified_title(anchor)
             # In a centered level-two heading the number occupies its own
             # column. Only the text column sets the center of the wrap.
             centered = (
