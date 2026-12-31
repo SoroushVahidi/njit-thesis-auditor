@@ -895,3 +895,60 @@ def test_p015_does_not_flag_page_opening_paragraph_as_continuation() -> None:
         and f.details.get("issue_type") == "unexpected_indent_on_continuation_line"
     ]
     assert not findings
+
+
+def _after_display(
+    *, indent: float = 36, equation: str = "x = y,", font: str = "CMMI12",
+    introduction: str = "The synthetic quantity is defined by the following expression",
+    connector: str = "where", include_intro: bool = True,
+) -> PdfDocument:
+    paragraph = [
+        _line(f"{connector} the synthetic variable denotes a scalar in this example",
+              x0=108 + indent, y0=200, y1=212),
+        _body_line(224, indent=False),
+        _body_line(248, indent=False),
+    ]
+    blocks = [
+        _block(_line(equation, font=font, x0=260, x1=352, y0=145, y1=157)),
+        _block(*paragraph),
+    ]
+    if include_intro:
+        blocks.insert(0, _block(_line(introduction, x0=108 + indent, y0=90, y1=102)))
+    return _doc(_page(8, *blocks))
+
+
+def test_clause_after_equation_with_one_line_introduction() -> None:
+    (finding,) = check_pdf_indentation(_after_display())
+    assert finding.details["issue_type"] == "unexpected_indent_on_continuation_line"
+    assert finding.details["bbox"] == "144.0,200.0,504.0,212.0"
+    assert finding.details["indent_pt"] == "36.0"
+
+
+@pytest.mark.parametrize("doc", [
+    _after_display(include_intro=False),
+    _after_display(equation="x = y."),
+    _after_display(equation="illustration,"),
+    _after_display(introduction="This synthetic sentence is already complete."),
+    _after_display(font="TestRegular"),
+    _after_display(connector="Where"),
+    _after_display(indent=0),
+    _after_display(indent=17.9),
+])
+def test_page_opening_clause_requires_unfinished_sentence_and_display(doc: PdfDocument) -> None:
+    assert not check_pdf_indentation(doc)
+
+
+def test_clause_after_display_at_indent_boundary() -> None:
+    assert len(check_pdf_indentation(_after_display(indent=18))) == 1
+
+
+def test_display_introduction_does_not_displace_a_retained_target() -> None:
+    doc = _after_display()
+    doc.pages[0].text_blocks.append(_block(
+        _line("where the second variable is defined by another expression",
+              x0=136, y0=350, y1=362),
+        _body_line(374, indent=False),
+        _body_line(398, indent=False),
+    ))
+    (finding,) = check_pdf_indentation(doc)
+    assert finding.details["bbox"] == "136.0,350.0,504.0,362.0"

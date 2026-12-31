@@ -753,6 +753,53 @@ def _follows_completed_adjacent_paragraph(paragraphs: list[list[PdfTextLine]], i
     return 0 <= gap <= MAX_PARAGRAPH_GAP_PT and previous_end.endswith(".")
 
 
+def _display_introduction(page: PdfPage, opener: PdfTextLine) -> PdfTextLine | None:
+    """Recover an unfinished sentence separated by a comma-terminated equation."""
+    from njit_auditor.rules.pdf_font_compliance import classify_font
+
+    preceding = sorted(
+        (line for block in page.text_blocks for line in block.lines
+         if line.bbox.y1 < opener.bbox.y0 and line.text.strip()),
+        key=lambda line: (line.bbox.y0, line.bbox.x0),
+    )
+    display: list[PdfTextLine] = []
+    while preceding and not _is_usable_paragraph_line(preceding[-1]):
+        display.append(preceding.pop())
+    if not preceding or not display:
+        return None
+    intro = preceding[-1]
+    if (
+        intro.text.rstrip().endswith((".", "!", "?"))
+        or _is_section_heading_line(intro) or not _shares_font_family(intro, opener)
+        or min(line.bbox.y0 for line in display) - intro.bbox.y1 <= MAX_PARAGRAPH_GAP_PT
+        or opener.bbox.y0 - max(line.bbox.y1 for line in display) <= MAX_PARAGRAPH_GAP_PT
+    ):
+        return None
+    # A fraction may extract into several rows. Its terminal punctuation
+    # belongs to the rightmost fragment, not necessarily the lowest one.
+    if (
+        not max(display, key=lambda line: line.bbox.x1).text.rstrip().endswith(",")
+        or not any("=" in line.text for line in display)
+        or not any(classify_font(span.font) == "math" for line in display for span in line.spans)
+        or any(line.bbox.x0 <= opener.bbox.x0 or line.bbox.x1 >= intro.bbox.x1
+               for line in display)
+    ):
+        return None
+    return intro
+
+
+def _follows_single_line_introduction(page: PdfPage, opener: PdfTextLine) -> bool:
+    # The grouper discards single lines, so the first retained paragraph
+    # can still resume a sentence that began on this physical page.
+    if not re.match(r"^(?:where|which|with|and|or)\b", opener.text.lstrip()):
+        return False
+    intro = _display_introduction(page, opener)
+    return (
+        intro is not None and intro.text.lstrip()[:1].isupper()
+        and abs(first_text_x(intro) - first_text_x(opener)) <= INDENT_TOLERANCE_PT
+    )
+
+
 def _is_likely_expected_indent(indent_pt: float) -> bool:
     return abs(indent_pt - EXPECTED_NORMAL_INDENT_PT) <= INDENT_TOLERANCE_PT
 
@@ -953,12 +1000,12 @@ def check_pdf_indentation(pdf_document: PdfDocument) -> list[AuditFinding]:
             if (
                 idx not in heading_exempt
                 and idx not in split_heading_exempt
-                and idx >= 1
                 and _paragraph_starts_like_continuation(paragraph)
                 and not _paragraph_starts_like_bracketed_marker(paragraph)
                 and not _paragraph_is_algorithm_or_code_like(paragraph)
                 and not _follows_completed_adjacent_paragraph(paragraphs, idx)
                 and indent_pt >= STRONG_INDENT_THRESHOLD_PT
+                and (idx >= 1 or _follows_single_line_introduction(page, paragraph[0]))
                 and _first_row_start_x(page, paragraph)
                 - median(first_text_x(line) for line in paragraph[1:])
                 >= STRONG_INDENT_THRESHOLD_PT
@@ -988,7 +1035,12 @@ def check_pdf_indentation(pdf_document: PdfDocument) -> list[AuditFinding]:
                     },
                 )
                 existing = page_issue_findings.get("unexpected_indent_on_continuation_line")
-                if existing is None or indent_pt > float(existing.details["indent_pt"]):
+                # An inferred single-line introduction fills an empty slot only.
+                # Preserve the existing target when another group qualifies.
+                if (
+                    existing is None or existing.details["paragraph_index"] == "1"
+                    or indent_pt > float(existing.details["indent_pt"])
+                ):
                     page_issue_findings["unexpected_indent_on_continuation_line"] = current
 
             # Detect body-text paragraphs after the first that are missing first-line indent.
