@@ -980,6 +980,26 @@ def _heading_gap_finding(
     )
 
 
+def _spacing_targets(gaps: list[tuple[float, PdfTextLine, PdfTextLine]]) -> dict[str, str]:
+    """Group consecutive affected gaps only when they share a measured row."""
+    runs: list[list[PdfTextLine]] = []
+    for _, first, second in gaps:
+        if runs and runs[-1][-1] is first:
+            runs[-1].append(second)
+        else:
+            runs.append([first, second])
+    boxes = [
+        format_bbox_detail((
+            min(row.bbox.x0 for row in run),
+            min(row.bbox.y0 for row in run),
+            max(row.bbox.x1 for row in run),
+            max(row.bbox.y1 for row in run),
+        ))
+        for run in runs
+    ]
+    return {"bbox": boxes[0], "highlight_bboxes": " | ".join(boxes)}
+
+
 def _check_spacing_pattern(
     section_pages: list[PdfPage], heading_page: int, heading_kw: str
 ) -> list[AuditFinding]:
@@ -992,7 +1012,7 @@ def _check_spacing_pattern(
         if not entries:
             continue
         internal = [
-            pair
+            (pair, a, b)
             for entry in entries
             for a, b in zip(entry, entry[1:])
             if (pair := _measured_pair(a, b)) is not None
@@ -1001,14 +1021,15 @@ def _check_spacing_pattern(
             continue
         single = [
             pitch
-            for pitch, size in internal
+            for (pitch, size), _, _ in internal
             if _SINGLE_PITCH_FONT_MIN <= pitch / size <= _SINGLE_PITCH_FONT_MAX
         ]
-        large = [
-            pitch
-            for pitch, size in internal
+        large_gaps = [
+            (pitch, a, b)
+            for (pitch, size), a, b in internal
             if _DOUBLE_PITCH_FONT_MIN <= pitch / size <= _DOUBLE_PITCH_FONT_MAX
         ]
+        large = [pitch for pitch, _, _ in large_gaps]
         common = {
             "page_number": str(page.page_number),
             "references_start_page": str(heading_page),
@@ -1034,6 +1055,7 @@ def _check_spacing_pattern(
                     "between entries.",
                     details={
                         **common,
+                        **_spacing_targets(large_gaps),
                         "issue_type": "references_entry_not_single_spaced",
                         "affected_gap_count": str(len(large)),
                         "median_internal_pitch_pt": f"{statistics.median(large):.1f}",
@@ -1055,13 +1077,13 @@ def _check_spacing_pattern(
         if max(single) - min(single) > single_pitch * 0.15:
             continue
         between = [
-            pair
+            (pair, a[-1], b[0])
             for a, b in zip(entries, entries[1:])
             if (pair := _measured_pair(a[-1], b[0])) is not None
         ]
         tight = [
-            pitch
-            for pitch, size in between
+            (pitch, a, b)
+            for (pitch, size), a, b in between
             if _SINGLE_PITCH_FONT_MIN <= pitch / size <= _SINGLE_PITCH_FONT_MAX
             and pitch <= single_pitch * 1.25
         ]
@@ -1076,11 +1098,14 @@ def _check_spacing_pattern(
                     "while keeping each reference single-spaced internally.",
                     details={
                         **common,
+                        **_spacing_targets(tight),
                         "issue_type": "references_inter_entry_spacing_too_tight",
                         "affected_gap_count": str(len(tight)),
                         "measured_inter_entry_gap_count": str(len(between)),
                         "single_line_pitch_pt": f"{single_pitch:.1f}",
-                        "median_inter_entry_pitch_pt": f"{statistics.median(tight):.1f}",
+                        "median_inter_entry_pitch_pt": (
+                            f"{statistics.median(pitch for pitch, _, _ in tight):.1f}"
+                        ),
                     },
                 )
             )
