@@ -21,8 +21,10 @@ Does not infer actual membership or quote committee-member names or other person
 from __future__ import annotations
 
 import re
+from pathlib import Path
 
 from njit_auditor.models import AuditFinding, Severity
+from njit_auditor.pdf_layout import open_pdf_source
 from njit_auditor.pdf_models import PdfDocument, PdfPage, PdfTextLine, format_bbox_detail
 from njit_auditor.rules.pdf_frontmatter_heading_gate import (
     _eligible_page_numbers,
@@ -92,6 +94,19 @@ _SIGNATURE_LABEL_RE = re.compile(r"^\s*signature\s*:?", re.IGNORECASE)
 
 def _normalized_line(text: str) -> str:
     return normalize_heading_text(text).lower()
+
+
+def _committee_page(page: PdfPage) -> PdfPage:
+    """Keep PDF whitespace-only runs between role and affiliation words locally."""
+    blocks = []
+    for block in page.text_blocks:
+        lines = [
+            line.model_copy(update={"text": line.text_with_separators})
+            if line.text_with_separators else line
+            for line in block.lines
+        ]
+        blocks.append(block.model_copy(update={"lines": lines}))
+    return page.model_copy(update={"text_blocks": blocks})
 
 
 def _usable_body_lines(page: PdfPage) -> list[str]:
@@ -268,7 +283,14 @@ def _make_finding(
     )
 
 
-_INTERNAL_AFFILIATION_RE = re.compile(r"(?:njit|new jersey institute of technology)[.,]?$", re.I)
+_FULL_INSTITUTION = "New Jersey Institute of Technology"
+_INTERNAL_AFFILIATION_RE = re.compile(rf"(?:njit|{_FULL_INSTITUTION})[.,]?$", re.I)
+_EXPANDED_AFFILIATION_RE = re.compile(
+    r"(?:(?:affiliation|institution|employer)\s*:|"
+    r"(?:(?:assistant|associate|distinguished|research|adjunct|clinical|visiting|full)\s+)*"
+    r"professor\b[^:]*,)\s*"
+    rf"{_FULL_INSTITUTION}[.,]?$", re.I,
+)
 _EXTERNAL_ROLE_RE = re.compile(r"\b(?:external|outside|non[- ]njit) committee member\b", re.I)
 _MEMBER_FIELD_RE = re.compile(
     r"^\s*(affiliation|institution|employer|location)\s*:\s*(.*)$", re.I
@@ -386,7 +408,47 @@ def _unqualified_university_line(block: list[PdfTextLine]) -> PdfTextLine | None
     return None
 
 
-def _explicit_committee_format_findings(page: PdfPage) -> list[AuditFinding]:
+def _abbreviation_review(
+    document: PdfDocument, page: PdfPage, affiliations: list[PdfTextLine]
+) -> AuditFinding:
+    """Target only the institution in matched affiliation rows, excluding the masthead."""
+    source = document.pdf_source
+    boxes = [format_bbox_detail(line.bbox) for line in affiliations]
+    if isinstance(source, bytes) or Path(source).is_file():
+        with open_pdf_source(source) as pdf:
+            index = page.original_page_index
+            physical = pdf[index if index is not None else page.page_number - 1]
+            names = physical.search_for(_FULL_INSTITUTION)
+            for i, line in enumerate(affiliations):
+                row = line.bbox
+                hits = [
+                    rect for rect in names
+                    if row.y0 <= (rect.y0 + rect.y1) / 2 <= row.y1
+                    and row.x0 <= (rect.x0 + rect.x1) / 2 <= row.x1
+                ]
+                if len(hits) == 1:
+                    boxes[i] = format_bbox_detail(tuple(hits[0]))
+    return AuditFinding(
+        rule_id=_RULE_ID,
+        severity=Severity.WARNING,
+        page=page.page_number,
+        message="Review the NJIT abbreviation in the committee affiliations.",
+        details={
+            "issue_type": "approval_page_njit_abbreviation_review",
+            "triage_tier": "review",
+            "bbox": boxes[0],
+            "highlight_bboxes": " | ".join(boxes),
+            "suggested_fix": (
+                "Check the approved committee wording. If abbreviated affiliations are "
+                "requested, use NJIT consistently in place of the full institution name."
+            ),
+        },
+    )
+
+
+def _explicit_committee_format_findings(
+    document: PdfDocument, page: PdfPage
+) -> list[AuditFinding]:
     """Recognize printed committee roles and affiliation labels, without inferring status."""
     lines = sorted(
         (line for block in page.text_blocks for line in block.lines if line.text.strip()),
@@ -399,6 +461,7 @@ def _explicit_committee_format_findings(page: PdfPage) -> list[AuditFinding]:
     advisor_after_member: PdfTextLine | None = None
     empty_external_field: PdfTextLine | None = None
     missing_locations: list[PdfTextLine] = []
+    expanded_affiliations: list[PdfTextLine] = []
     seen_external = False
     seen_member = False
     for start, stop in zip(starts, starts[1:] + [len(lines)], strict=True):
@@ -413,6 +476,10 @@ def _explicit_committee_format_findings(page: PdfPage) -> list[AuditFinding]:
         else:
             seen_member = True
         external = bool(_EXTERNAL_ROLE_RE.search(role.text))
+        if not external:
+            expanded_affiliations.extend(
+                line for line in block if _EXPANDED_AFFILIATION_RE.fullmatch(line.text.strip())
+            )
         internal = any(
             kind != "location" and _INTERNAL_AFFILIATION_RE.fullmatch(value)
             for _, kind, value in fields
@@ -452,6 +519,8 @@ def _explicit_committee_format_findings(page: PdfPage) -> list[AuditFinding]:
         )
         if line is not None
     ]
+    if expanded_affiliations:
+        findings.append(_abbreviation_review(document, page, expanded_affiliations))
     for line in missing_locations:
         findings.append(AuditFinding(
             rule_id=_RULE_ID,
@@ -488,6 +557,7 @@ def check_pdf_approval_page_committee_blocks(pdf_document: PdfDocument) -> list[
         )
         if page is None or not page.text_blocks:
             return []
+        page = _committee_page(page)
         body_lines = _usable_body_lines(page)
     elif len(approval_matches) == 0:
         candidate = _find_structural_approval_page_candidate(pdf_document)
@@ -495,7 +565,7 @@ def check_pdf_approval_page_committee_blocks(pdf_document: PdfDocument) -> list[
             return []
         detected_via = "structural_fallback"
         page_number = candidate.page_number
-        page = candidate
+        page = _committee_page(candidate)
         body_lines = _all_usable_lines(page)
     else:
         return []
@@ -519,7 +589,7 @@ def check_pdf_approval_page_committee_blocks(pdf_document: PdfDocument) -> list[
     )
     confidence = _confidence(role_label_count, signature_date_indicator_count)
 
-    findings = _explicit_committee_format_findings(page)
+    findings = _explicit_committee_format_findings(pdf_document, page)
     required_indicators = max(2, role_label_count)
 
     if not advisor_label_present:

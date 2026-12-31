@@ -126,6 +126,7 @@ _ISSUE_TYPE_LABELS: dict[str, str] = {
     "approval_page_advisor_after_committee_member": "Advisor listed after a committee member",
     "approval_page_njit_affiliation_after_external_member": "NJIT entry after external member",
     "approval_page_university_location_review": "Verify university location",
+    "approval_page_njit_abbreviation_review": "Review the NJIT abbreviation",
     "approval_page_external_member_affiliation_field_blank": "External member field blank",
     "approval_page_advisor_role_label_missing": "Approval page advisor role label missing",
     "approval_page_signature_blocks_sparse": "Approval page signature blocks sparse",
@@ -970,6 +971,10 @@ _RULE_ISSUE_EXPLANATIONS: dict[tuple[str, str], str] = {
         "Measured gaps between consecutive reference entries are close to the "
         "single-line pitch measured within those entries. Reviewer guidance "
         "specifies double spacing between references."
+    ),
+    ("P068", "approval_page_njit_abbreviation_review"): (
+        "The marked committee affiliations spell out the institution name. Check whether "
+        "the approved wording calls for NJIT in these entries."
     ),
     ("P068", "approval_page_university_location_review"): (
         "The affiliation line names a university without a recognizable location. "
