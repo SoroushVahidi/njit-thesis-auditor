@@ -501,3 +501,109 @@ def test_rank_review_uses_visible_word_separators_in_pdf_runs(tmp_path: Path) ->
                 line.text = line.text.replace(" ", "")
     (review,) = check_pdf_approval_page_committee_blocks(model)
     assert review.details["issue_type"] == "approval_page_rank_order_review"
+
+
+@pytest.mark.parametrize(
+    ("earlier", "later", "expected"),
+    [
+        ("Assistant Professor of Design, Example University",
+         "Assistant Professor of Design, NJIT", True),
+        ("Associate Professor of Design, Sample College, Test City, NJ",
+         "Executive Director, Center for Design, NJIT", True),
+        ("Professor, Example College, Sampleton, NJ",
+         "Executive Director, Design and Education, NJIT", True),
+        ("Professor, Department of Design, Example University",
+         "Professor, New Jersey Institute of Technology", True),
+        ("Professor, NJIT", "Professor, Example University", False),
+        ("Professor, Example University", "Professor, Sample University", False),
+        ("Professor, NJIT", "Professor, NJIT", False),
+        ("Professor, NJIT and Example University", "Professor, NJIT", False),
+        ("Professor, Example University, NJIT", "Professor, NJIT", False),
+        ("Professor, Example University", "Professor, Example University, NJIT", False),
+        ("Professor, Example University", "Director, Sample College, NJIT", False),
+        ("Professor, Example University", "Professor, Non-NJIT", False),
+        ("Professor, Example Research", "Professor, NJIT", False),
+        ("Professor, Example University", "Research Fellow, Unknown", False),
+    ],
+)
+def test_committee_printed_affiliation_order(earlier: str, later: str, expected: bool) -> None:
+    from njit_auditor.polished_comments import (
+        build_polished_comment,
+        resolve_suggested_fix_for_display,
+    )
+
+    with fitz.open() as pdf:
+        page = pdf.new_page()
+        for i, text in enumerate([
+            "APPROVAL PAGE", "Thesis Advisor", "Professor, NJIT",
+            "Committee Member", earlier, "Committee Member", later,
+        ]):
+            page.insert_text((108, 85 + 27 * i), text)
+        model = load_pdf_layout(pdf.tobytes())
+    findings = check_pdf_approval_page_committee_blocks(model)
+    issue = "approval_page_affiliation_order_review"
+    reviews = [f for f in findings if f.details["issue_type"] == issue]
+    assert len(reviews) == int(expected)
+    if expected:
+        (review,) = reviews
+        assert review.rule_id == "P068" and review.details["triage_tier"] == "review"
+        boxes = parse_highlight_bboxes_from_details(review.details)
+        assert len(boxes) == 2
+        assert boxes[0][1] < 193 < boxes[0][3] and boxes[1][1] < 247 < boxes[1][3]
+        assert review.details["bbox"] == review.details["highlight_bboxes"].split(" | ")[1]
+        advice = review.details["suggested_fix"]
+        assert resolve_suggested_fix_for_display("P068", issue, existing=advice) == advice
+        assert "NJIT" in advice and "roster" in advice
+        comment = build_polished_comment(rule_id="P068", issue_type=issue, page=1)
+        assert "affiliation" in comment and "NJIT" in comment
+        assert "Example" not in str(review) and "Sample" not in str(review)
+        report = audit_findings_to_json_dict([review], {"audit_type": "pdf"})
+        assert report["findings"][0]["student_visible_problem"]
+
+
+@pytest.mark.parametrize("middle", [
+    ["Thesis Co-Advisor", "Professor, NJIT"],
+    ["Committee Member", "Professor, Unknown"],
+    ["Second affiliation, NJIT"],
+    ["Committee Member", "Professor, Example University", "Second affiliation, NJIT"],
+])
+def test_committee_affiliation_order_respects_block_boundaries(middle: list[str]) -> None:
+    with fitz.open() as pdf:
+        page = pdf.new_page()
+        for i, text in enumerate([
+            "APPROVAL PAGE", "Thesis Advisor", "Professor, Example University",
+            "Committee Member", "Professor, Example University", *middle,
+            "Committee Member", "Professor, NJIT",
+        ]):
+            page.insert_text((108, 85 + 27 * i), text)
+        model = load_pdf_layout(pdf.tobytes())
+    findings = check_pdf_approval_page_committee_blocks(model)
+    issues = {f.details["issue_type"] for f in findings}
+    assert "approval_page_affiliation_order_review" not in issues
+    assert "approval_page_university_location_review" in issues
+
+
+def test_committee_printed_order_preserves_distinct_rank_and_location_reviews() -> None:
+    with fitz.open() as pdf:
+        page = pdf.new_page()
+        for i, text in enumerate([
+            "APPROVAL PAGE", "Thesis Advisor", "Professor, NJIT",
+            "Committee Member", "Professor, Example University",
+            "Committee Member", "Associate Professor, NJIT",
+            "Committee Member", "Professor, NJIT",
+        ]):
+            page.insert_text((108, 85 + 27 * i), text)
+        model = load_pdf_layout(pdf.tobytes())
+    findings = check_pdf_approval_page_committee_blocks(model)
+    expected = {
+        "approval_page_university_location_review": [193],
+        "approval_page_affiliation_order_review": [193, 247],
+        "approval_page_rank_order_review": [247, 301],
+    }
+    assert len(findings) == len(expected)
+    for finding in findings:
+        baselines = expected.pop(finding.details["issue_type"])
+        boxes = parse_highlight_bboxes_from_details(finding.details)
+        for box, y in zip(boxes, baselines, strict=True):
+            assert box[1] < y < box[3]
+    assert not expected

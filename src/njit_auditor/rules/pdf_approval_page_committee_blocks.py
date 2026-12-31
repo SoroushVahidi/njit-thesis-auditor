@@ -21,6 +21,7 @@ Does not infer actual membership or quote committee-member names or other person
 from __future__ import annotations
 
 import re
+from itertools import pairwise
 from pathlib import Path
 
 from njit_auditor.models import AuditFinding, Severity
@@ -334,8 +335,11 @@ def _member_fields(
     return fields
 
 
-def _printed_rank_review(page: PdfPage) -> list[AuditFinding]:
-    """Compare adjacent non-advisor members only on explicit NJIT faculty ranks."""
+_MemberRow = tuple[str, PdfTextLine]
+
+
+def _printed_member_rows(page: PdfPage) -> list[_MemberRow | None]:
+    """Keep a gap for each ambiguous block so comparisons never bridge it."""
     lines = sorted(
         (line for block in page.text_blocks for line in block.lines if line.text.strip()),
         key=lambda line: (line.bbox.y0, line.bbox.x0),
@@ -345,8 +349,7 @@ def _printed_rank_review(page: PdfPage) -> list[AuditFinding]:
     starts = [i for i, value in enumerate(text) if _is_role_label_line(value)]
     if len(starts) < _MIN_ROLE_LABELS or _mostly_single_token_noise(text):
         return []
-    ranks = {"assistant": 1, "associate": 2, "full": 3}
-    previous: tuple[int, PdfTextLine] | None = None
+    rows: list[_MemberRow | None] = []
     for start, stop in zip(starts, starts[1:] + [len(lines)], strict=True):
         role = text[start]
         content = [
@@ -357,19 +360,32 @@ def _printed_rank_review(page: PdfPage) -> list[AuditFinding]:
             len(content) != 1 or _advisor_role_present([role]) or _EXTERNAL_ROLE_RE.search(role)
             or not re.search(r"\bcommittee member\b", role, re.I)
         ):
-            previous = None
+            rows.append(None)
             continue
         index = content[0]
+        rows.append((text[index], lines[index]))
+    return rows
+
+
+def _printed_rank_review(page: PdfPage, rows: list[_MemberRow | None]) -> list[AuditFinding]:
+    """Compare adjacent non-advisor members only on explicit NJIT faculty ranks."""
+    ranks = {"assistant": 1, "associate": 2, "full": 3}
+    previous: tuple[int, PdfTextLine] | None = None
+    for row in rows:
+        if row is None:
+            previous = None
+            continue
+        text, line = row
         match = re.fullmatch(
             r"(?:(assistant|associate|full) )?professor,(?: department of [^,]+,)? (.+)",
-            text[index], re.I,
+            text, re.I,
         )
         if not match or not _INTERNAL_AFFILIATION_RE.fullmatch(match[2]):
             previous = None
             continue
         rank = ranks[(match[1] or "full").casefold()]
         if previous is not None and rank > previous[0]:
-            boxes = [format_bbox_detail(line.bbox) for line in (previous[1], lines[index])]
+            boxes = [format_bbox_detail(item.bbox) for item in (previous[1], line)]
             return [AuditFinding(
                 rule_id=_RULE_ID, severity=Severity.WARNING, page=page.page_number,
                 message="Review the order of the printed NJIT faculty ranks.",
@@ -384,7 +400,53 @@ def _printed_rank_review(page: PdfPage) -> list[AuditFinding]:
                     ),
                 },
             )]
-        previous = rank, lines[index]
+        previous = rank, line
+    return []
+
+
+_ACADEMIC_POSITION = (
+    r"(?:(?:assistant|associate|distinguished|full) )?professor(?: of [\w &'’-]+)?"
+    r"(?:, department of [\w &'’-]+)?"
+)
+_OTHER_INSTITUTION = re.compile(
+    rf"(?i:{_ACADEMIC_POSITION}), (?:[A-Z][\w’'-]* )+(?:University|College)"
+    r"(?:, (?:[A-Z][\w’'-]* )*[A-Z][\w’'-]*, [A-Z]{2})?\.?"
+)
+_INTERNAL_POSITION = re.compile(
+    rf"(?:{_ACADEMIC_POSITION}|(?:executive |associate |assistant )?director, [\w &'’-]+)",
+    re.I,
+)
+
+
+def _printed_affiliation_review(page: PdfPage, rows: list[_MemberRow | None]) -> list[AuditFinding]:
+    """Compare printed institutions without assigning membership or rank."""
+    for earlier, later in pairwise(rows):
+        if earlier is None or later is None:
+            continue
+        position, _, institution = later[0].rpartition(", ")
+        if (
+            not _OTHER_INSTITUTION.fullmatch(earlier[0])
+            or re.search(r"\b(?:NJIT|New Jersey Institute of Technology)\b", earlier[0], re.I)
+            or not _INTERNAL_AFFILIATION_RE.fullmatch(institution)
+            or not _INTERNAL_POSITION.fullmatch(position)
+            or re.search(r"\b(?:University|College)\b", position, re.I)
+        ):
+            continue
+        boxes = [format_bbox_detail(row[1].bbox) for row in (earlier, later)]
+        return [AuditFinding(
+            rule_id=_RULE_ID, severity=Severity.WARNING, page=page.page_number,
+            message="Check the order of the printed committee affiliations.",
+            details={
+                "issue_type": "approval_page_affiliation_order_review",
+                "triage_tier": "review",
+                "bbox": boxes[1],
+                "highlight_bboxes": " | ".join(boxes),
+                "suggested_fix": (
+                    "Check the approved roster. Keep advisors first, then list NJIT "
+                    "affiliations before other institutions."
+                ),
+            },
+        )]
     return []
 
 
@@ -573,12 +635,12 @@ def check_pdf_approval_page_committee_blocks(pdf_document: PdfDocument) -> list[
     if len(body_lines) < _MIN_BODY_LINES:
         return []
 
-    # Check rank on the restored words, with its own role and noise checks.
-    # Keep the original evidence for the other committee findings.
-    rank_reviews = _printed_rank_review(page)
+    # Compare printed rows on restored words with their own role and noise checks.
+    rows = _printed_member_rows(page)
+    order_reviews = _printed_rank_review(page, rows) + _printed_affiliation_review(page, rows)
     role_label_count = sum(1 for line in body_lines if _is_role_label_line(line))
     if _mostly_single_token_noise(body_lines) or role_label_count < _MIN_ROLE_LABELS:
-        return rank_reviews
+        return order_reviews
 
     advisor_label_present = _advisor_role_present(body_lines)
     date_label_count = sum(1 for line in body_lines if _is_date_label(line))
@@ -635,4 +697,4 @@ def check_pdf_approval_page_committee_blocks(pdf_document: PdfDocument) -> list[
             )
         )
 
-    return findings + rank_reviews
+    return findings + order_reviews
