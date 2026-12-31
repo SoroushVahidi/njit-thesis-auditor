@@ -876,6 +876,88 @@ def _split_level_three_openings(
     return openings
 
 
+def _inside_vector_graphic(page: PdfPage, box: BBox) -> bool:
+    return any(
+        g.bbox.x0 <= box.x0 and box.x1 <= g.bbox.x1
+        and g.bbox.y0 <= box.y0 and box.y1 <= g.bbox.y1
+        for g in page.vector_graphics
+    )
+
+
+def _continuation_warning(
+    page: PdfPage, idx: int, line: PdfTextLine, count: int, indent_pt: float,
+) -> AuditFinding:
+    return AuditFinding(
+        rule_id="P015",
+        severity=Severity.WARNING,
+        page=page.page_number,
+        message=(
+            "Line continuing the previous sentence (e.g. after a displayed "
+            "equation) appears to have a paragraph-style indent."
+        ),
+        details={
+            "page_number": str(page.page_number),
+            "issue_type": "unexpected_indent_on_continuation_line",
+            "indent_pt": f"{indent_pt:.1f}",
+            "expected": "flush_left_continuation_line",
+            "paragraph_line_count": str(count),
+            "paragraph_index": str(idx + 1),
+            "bbox": format_bbox_detail(line.bbox),
+            "confidence": "medium",
+            "suggested_fix": (
+                "Remove the first-line indent from this line -- it "
+                "continues the previous sentence rather than starting a "
+                "new paragraph."
+            ),
+        },
+    )
+
+
+def _terminal_display_clause(
+    page: PdfPage, paragraphs: list[list[PdfTextLine]], idx: int,
+) -> AuditFinding | None:
+    """Resolve two adjacent indents separated by a sentence boundary.
+
+    A single line finishing a displayed formula's sentence can group with
+    the next paragraph's first line. Check both reconstructed paragraphs
+    and require agreement on the body margin and normal indent.
+    """
+    group = paragraphs[idx]
+    if len(group) != 2 or not _paragraph_starts_like_continuation(group):
+        return None
+    tail, opening = group
+    if not tail.text.rstrip().endswith(".") or not opening.text.lstrip()[:1].isupper():
+        return None
+    before, after = paragraphs[idx - 1], paragraphs[idx + 1]
+    if not 0 <= after[0].bbox.y0 - opening.bbox.y1 <= MAX_PARAGRAPH_GAP_PT:
+        return None
+    if not _shares_font_family(tail, opening) or not _shares_font_family(opening, after[0]):
+        return None
+    for paragraph in ([*before, tail], [opening, *after]):
+        if (
+            _paragraph_is_low_confidence(paragraph)
+            or _paragraph_is_algorithm_or_code_like(paragraph)
+        ):
+            return None
+    margin = median(first_text_x(line) for line in before[1:])
+    if any(abs(first_text_x(line) - margin) > INDENT_TOLERANCE_PT for line in after):
+        return None
+    indent = first_text_x(tail) - margin
+    if indent < STRONG_INDENT_THRESHOLD_PT or any(
+        abs(first_text_x(line) - first_text_x(tail)) > INDENT_TOLERANCE_PT
+        for line in (before[0], opening)
+    ):
+        return None
+    if _display_introduction(page, tail) != before[-1]:
+        return None
+    if any(
+        line.bbox.x0 < tail.bbox.x0 and _vertical_overlap_fraction(line, tail) > 0
+        for block in page.text_blocks for line in block.lines
+    ):
+        return None
+    return _continuation_warning(page, idx - 1, tail, len(before) + 1, indent)
+
+
 def check_pdf_indentation(pdf_document: PdfDocument) -> list[AuditFinding]:
     """Emit P015 indentation warnings for body-text paragraph layout.
 
@@ -913,7 +995,7 @@ def check_pdf_indentation(pdf_document: PdfDocument) -> list[AuditFinding]:
             if _paragraph_is_low_confidence(paragraph):
                 continue
             paragraph_data.append((idx, paragraph, _paragraph_indent_pt(paragraph)))
-        if not paragraph_data:
+        if not paragraph_data and len(paragraphs) < 3:
             continue
 
         likely_indented_count = 0
@@ -963,12 +1045,7 @@ def check_pdf_indentation(pdf_document: PdfDocument) -> list[AuditFinding]:
                 continue
             if indent_pt >= STRONG_INDENT_THRESHOLD_PT:
                 seen_indented_paragraph = True
-            first_box = paragraph[0].bbox
-            if any(
-                g.bbox.x0 <= first_box.x0 and first_box.x1 <= g.bbox.x1
-                and g.bbox.y0 <= first_box.y0 and first_box.y1 <= g.bbox.y1
-                for g in page.vector_graphics
-            ):
+            if _inside_vector_graphic(page, paragraph[0].bbox):
                 continue
             if _paragraph_inside_ruled_table(paragraph, tables):
                 continue
@@ -1010,30 +1087,7 @@ def check_pdf_indentation(pdf_document: PdfDocument) -> list[AuditFinding]:
                 - median(first_text_x(line) for line in paragraph[1:])
                 >= STRONG_INDENT_THRESHOLD_PT
             ):
-                current = AuditFinding(
-                    rule_id="P015",
-                    severity=Severity.WARNING,
-                    page=page.page_number,
-                    message=(
-                        "Line continuing the previous sentence (e.g. after a displayed "
-                        "equation) appears to have a paragraph-style indent."
-                    ),
-                    details={
-                        "page_number": str(page.page_number),
-                        "issue_type": "unexpected_indent_on_continuation_line",
-                        "indent_pt": f"{indent_pt:.1f}",
-                        "expected": "flush_left_continuation_line",
-                        "paragraph_line_count": str(len(paragraph)),
-                        "paragraph_index": str(idx + 1),
-                        "bbox": format_bbox_detail(paragraph[0].bbox),
-                        "confidence": "medium",
-                        "suggested_fix": (
-                            "Remove the first-line indent from this line -- it "
-                            "continues the previous sentence rather than starting a "
-                            "new paragraph."
-                        ),
-                    },
-                )
+                current = _continuation_warning(page, idx, paragraph[0], len(paragraph), indent_pt)
                 existing = page_issue_findings.get("unexpected_indent_on_continuation_line")
                 # An inferred single-line introduction fills an empty slot only.
                 # Preserve the existing target when another group qualifies.
@@ -1122,6 +1176,22 @@ def check_pdf_indentation(pdf_document: PdfDocument) -> list[AuditFinding]:
                         ),
                     },
                 )
+        if "unexpected_indent_on_continuation_line" not in page_issue_findings:
+            for idx in range(1, len(paragraphs) - 1):
+                if idx in heading_exempt or idx in split_heading_exempt:
+                    continue
+                tail = paragraphs[idx][0]
+                if (tail.bbox.y0, tail.bbox.x0) in caption_lines or _paragraph_inside_ruled_table(
+                    [tail], tables,
+                ):
+                    continue
+                if _inside_vector_graphic(page, tail.bbox):
+                    continue
+                fallback = _terminal_display_clause(page, paragraphs, idx)
+                if fallback is not None:
+                    page_issue_findings["unexpected_indent_on_continuation_line"] = fallback
+                    break
+
         if page_issue_findings and MAX_FINDINGS_PER_PAGE_ISSUE >= 1:
             findings.extend(page_issue_findings.values())
 

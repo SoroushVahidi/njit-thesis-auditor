@@ -952,3 +952,62 @@ def test_display_introduction_does_not_displace_a_retained_target() -> None:
     ))
     (finding,) = check_pdf_indentation(doc)
     assert finding.details["bbox"] == "136.0,350.0,504.0,362.0"
+
+
+def _terminal_clause(
+    *, tail: str = "under the stated conditions.", equation: str = "x = y,",
+    following_indent: float = 36, aligned_left: float = 108, tail_indent: float = 36,
+) -> PdfDocument:
+    return _doc(_page(12,
+        _block(
+            _line("The following synthetic quantity is computed", x0=144, y0=84, y1=96),
+            _line("by applying this relation to the observations", y0=108, y1=120),
+        ),
+        _block(
+            _line(equation, font="CMMI12", x0=250, x1=370, y0=165, y1=177),
+            _line("n", font="CMMI12", x0=260, x1=268, y0=176, y1=185),
+        ),
+        _block(
+            _line(tail, x0=108 + tail_indent, x1=295, y0=228, y1=240),
+            _line("Another paragraph begins here and extends across several lines",
+                  x0=108 + following_indent, y0=252, y1=264),
+            _body_line(276, indent=False, left_margin=aligned_left),
+            _body_line(300, indent=False, left_margin=aligned_left),
+        ),
+    ))
+
+
+def test_single_terminal_clause_joins_prose_across_display() -> None:
+    (finding,) = check_pdf_indentation(_terminal_clause())
+    assert finding.details["issue_type"] == "unexpected_indent_on_continuation_line"
+    assert finding.details["bbox"] == "144.0,228.0,295.0,240.0"
+    assert finding.details["paragraph_line_count"] == "3"
+
+
+@pytest.mark.parametrize("doc", [
+    _terminal_clause(tail="A new sentence starts here."),
+    _terminal_clause(tail="under the stated conditions"),
+    _terminal_clause(equation="x = y."),
+    _terminal_clause(tail_indent=0),
+    _terminal_clause(following_indent=45),
+    _terminal_clause(aligned_left=96),
+])
+def test_terminal_clause_requires_both_paragraph_boundaries(doc: PdfDocument) -> None:
+    assert not check_pdf_indentation(doc)
+
+
+def test_terminal_clause_at_alignment_tolerance() -> None:
+    assert len(check_pdf_indentation(_terminal_clause(following_indent=44))) == 1
+
+
+def test_continuation_with_flush_following_lines_remains_detected() -> None:
+    (finding,) = check_pdf_indentation(_terminal_clause(following_indent=0))
+    assert finding.details["bbox"] == "144.0,228.0,295.0,240.0"
+
+
+def test_display_clause_with_an_extracted_left_prefix_is_not_indented() -> None:
+    doc = _terminal_clause()
+    doc.pages[0].text_blocks.append(_block(
+        _line("x", x0=108, x1=140, y0=228, y1=240, font="CMMI12"),
+    ))
+    assert not check_pdf_indentation(doc)
