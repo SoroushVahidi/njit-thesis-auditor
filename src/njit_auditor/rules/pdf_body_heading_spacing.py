@@ -34,6 +34,8 @@ from njit_auditor.rules.pdf_references_citations_structural import references_se
 # Level 2 and 3 are stand-alone bold headings.  Level 4 is run-in and Level 5
 # is italic, so their wrapped prose cannot safely be grouped as heading text.
 _NUMBERED_HEADING = re.compile(r"^\d+(?:\.\d+){1,2}(?:\.)?(?:\s+|$)")
+_CHAPTER_LABEL = re.compile(r"^CHAPTER\s*\d+$")
+_LEVEL_TWO_NUMBER = re.compile(r"^\d+\.\d+\.?$")
 _NUMBER_ONLY = re.compile(r"^\d+(?:\.\d+){1,2}\.?$")
 _LEVEL_THREE_HEADING = re.compile(r"^(\d+\.\d+\.\d+)\.?\s+(.+)$")
 _ROW_ALIGNMENT_PT = 1.5
@@ -143,7 +145,36 @@ def _title_line(row: _Row) -> PdfTextLine | None:
     return None
 
 
-def _continuation_matches(anchor: _Row, title: PdfTextLine, next_row: _Row) -> bool:
+def _same_center(first: BBox, second: BBox) -> bool:
+    offset = (first.x0 + first.x1 - second.x0 - second.x1) / 2
+    return abs(offset) <= _ROW_ALIGNMENT_PT
+
+
+def _chapter_title(label: _Row, anchor: _Row, following: _Row) -> PdfTextLine | None:
+    """Measure the two title lines, never the gap below the chapter label."""
+    if (
+        not _CHAPTER_LABEL.fullmatch(label.text)
+        or not all(_bold(line) for line in label.lines)
+        or len(anchor.lines) != 1
+        or not anchor.text.isupper()
+        or not following.text.isupper()
+        or not _bold(anchor.lines[0])
+        or not _same_center(label.bbox, anchor.bbox)
+        or not _same_center(anchor.bbox, following.bbox)
+        or any(
+            row.text.startswith(("CHAPTER", "APPENDIX"))
+            or _CAPTION_START.match(row.text)
+            or _NUMBERED_HEADING.match(row.text)
+            for row in (anchor, following)
+        )
+    ):
+        return None
+    return anchor.lines[0]
+
+
+def _continuation_matches(
+    anchor: _Row, title: PdfTextLine, next_row: _Row, *, centered: bool = False,
+) -> bool:
     if (len(next_row.lines) != 1 or _NUMBERED_HEADING.match(next_row.text)
             or _CAPTION_START.match(next_row.text)):
         return False
@@ -157,7 +188,7 @@ def _continuation_matches(anchor: _Row, title: PdfTextLine, next_row: _Row) -> b
     # Split number/title rows give the exact continuation indent.  For a
     # combined row the number's width is unavailable; accept only a repeat
     # of the row indent, and abstain from uncertain hanging indents.
-    if abs(following.bbox.x0 - title.bbox.x0) > 0.35 * size:
+    if not centered and abs(following.bbox.x0 - title.bbox.x0) > 0.35 * size:
         return False
     if following.bbox.x1 > anchor.bbox.x1 + size:
         return False
@@ -365,9 +396,21 @@ def check_pdf_body_heading_spacing(pdf_doc: PdfDocument) -> list[AuditFinding]:
         if metrics is None:
             continue
         prose_pitch, prose_size, prose_right = metrics
-        for anchor, following in zip(rows, rows[1:]):
+        for index, (anchor, following) in enumerate(zip(rows, rows[1:])):
             title = _title_line(anchor)
-            if title is None or not _continuation_matches(anchor, title, following):
+            # In a centered level-two heading the number occupies its own
+            # column. Only the text column sets the center of the wrap.
+            centered = (
+                title is not None and len(anchor.lines) == 2
+                and _LEVEL_TWO_NUMBER.fullmatch(anchor.lines[0].text.strip()) is not None
+                and _same_center(title.bbox, following.bbox)
+            )
+            if title is None and index:
+                title = _chapter_title(rows[index - 1], anchor, following)
+                centered = title is not None
+            if title is None or not _continuation_matches(
+                anchor, title, following, centered=centered,
+            ):
                 continue
             font = _font(title)
             if font is None:

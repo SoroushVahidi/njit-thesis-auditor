@@ -297,3 +297,56 @@ def test_f05_uses_baselines_when_font_boxes_have_different_ascenders(tmp_path: P
 def test_f05_accepts_a_full_empty_baseline_at_the_boundary(tmp_path: Path) -> None:
     (finding,) = check_pdf_body_heading_spacing(_before_heading_document(tmp_path, gap=55.2))
     assert finding.details["preceding_baseline_gap_pt"] == "55.2"
+
+
+def test_level_two_wrap_centered_on_title_excludes_section_number() -> None:
+    doc = _document(heading_number="2.3", second_x=295, second_right=394)
+    finding, = check_pdf_body_heading_spacing(doc)
+    assert finding.details["bbox"] == "149.0,110.0,540.0,146.0"
+
+
+def test_centered_wrap_requires_title_center_and_level_two() -> None:
+    # The center of the number plus title is not the center of the title column.
+    assert not check_pdf_body_heading_spacing(
+        _document(heading_number="2.3", second_x=274, second_right=374)
+    )
+    assert not check_pdf_body_heading_spacing(_document(second_x=295, second_right=394))
+    assert not check_pdf_body_heading_spacing(
+        _document(heading_number="2.3", second_x=295, second_right=394, pitch=14)
+    )
+
+
+def _chapter_wrap(
+    *, label: str = "CHAPTER 3", pitch: float = 24, right: float = 534,
+    continuation: str = "UNDER VARYING CONDITIONS", offset: float = 0,
+) -> PdfDocument:
+    doc = _document()
+    doc.pages[0].text_blocks[:-1] = [
+        _block(_line(label, 284, 364, 70)),
+        _block(_line("MEASURING THE PERFORMANCE OF SYNTHETIC SYSTEMS", 648 - right, right, 110)),
+        _block(_line(continuation, 224 + offset, 424 + offset, 110 + pitch)),
+    ]
+    return doc
+
+
+def test_chapter_wrap_measures_title_lines_only() -> None:
+    finding, = check_pdf_body_heading_spacing(_chapter_wrap())
+    assert finding.details["bbox"] == "114.0,110.0,534.0,146.0"
+    assert finding.details["issue_type"] == "multiline_body_heading_not_single_spaced"
+
+
+@pytest.mark.parametrize("doc", [
+    _chapter_wrap(pitch=14),
+    _chapter_wrap(label="CHAPTER 3 FIRST TITLE"),
+    _chapter_wrap(continuation="2.1 SECOND HEADING"),
+    _chapter_wrap(continuation="CHAPTER 4"),
+    _chapter_wrap(continuation="Subsequent prose"),
+    _chapter_wrap(offset=12),
+    _chapter_wrap(right=521),
+])
+def test_chapter_wrap_requires_separate_label_and_matching_title(doc: PdfDocument) -> None:
+    assert not check_pdf_body_heading_spacing(doc)
+
+
+def test_chapter_wrap_at_existing_width_boundary() -> None:
+    assert len(check_pdf_body_heading_spacing(_chapter_wrap(right=522))) == 1
