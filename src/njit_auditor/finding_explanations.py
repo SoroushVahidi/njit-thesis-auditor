@@ -284,6 +284,14 @@ _EXPLANATION_TEMPLATES: dict[tuple[str, str], str] = {
         "Problem: An extra blank line appears above this level-three heading at the page start. "
         "Remove the blank line and keep the prescribed 8 pt of heading spacing."
     ),
+    ("P023", "multiline_body_heading_not_single_spaced"): (
+        "The lines of this numbered heading appear double-spaced. Single-space the "
+        "heading and keep the normal spacing between the heading and body text."
+    ),
+    ("P023", "bullet_item_not_single_spaced"): (
+        "The first two lines of this bullet item appear double-spaced. Single-space the "
+        "lines within this bullet item and keep the spacing between items."
+    ),
     ("P023", "possible_body_text_not_double_spaced"): (
         "Problem: Body text on this page does not appear to be double-spaced. "
         "NJIT requires body text to be double-spaced, except for tables, figure "
