@@ -439,8 +439,8 @@ def _abbreviation_review(
             "bbox": boxes[0],
             "highlight_bboxes": " | ".join(boxes),
             "suggested_fix": (
-                "Check the approved committee wording. If abbreviated affiliations are "
-                "requested, use NJIT consistently in place of the full institution name."
+                "If the approved wording calls for abbreviations, use NJIT consistently "
+                "in the committee affiliations."
             ),
         },
     )
@@ -532,8 +532,8 @@ def _explicit_committee_format_findings(
                 "triage_tier": "review",
                 "bbox": format_bbox_detail(line.bbox),
                 "suggested_fix": (
-                    "Check the approved roster. For an external university, include its city "
-                    "and state or applicable region after the institution name."
+                    "Check the roster. For an external university, add the city and state "
+                    "or applicable region after its name."
                 ),
             },
         ))

@@ -71,8 +71,8 @@ class RepeatedDate:
     def correction(self) -> str:
         if " " in self.date:
             month, year = self.date.rsplit(" ", 1)
-            return (f"Add {month} before {year} after the authors, then remove the "
-                    "second publication date from the venue details.")
+            return (f"Add {month} before {year} after the authors. "
+                    "Remove the duplicate date from the venue details.")
         return (f"Keep {self.date} after the authors. "
                 "Remove the second publication date from the venue details.")
 
