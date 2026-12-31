@@ -47,7 +47,10 @@ from njit_auditor.rules.pdf_heading_levels import (
 from njit_auditor.rules.pdf_headings import normalize_heading_text
 from njit_auditor.rules.pdf_indentation import (
     _SECTION_NUMBER_ONLY_RE,
+    MAX_CONTINUATION_PREFIX_GAP_PT,
+    MAX_PARAGRAPH_GAP_PT,
     _find_excluded_page_numbers,
+    _is_short_extraction_remnant,
     _paragraph_starts_with_run_in_heading,
     group_lines_into_paragraphs,
 )
@@ -118,6 +121,44 @@ def _starts_with_bold_text(line: PdfTextLine) -> bool:
     return next((span.bold for span in line.spans if span.text.strip()), False)
 
 
+def _run_in_with_wrapped_prose(
+    paragraph: list[PdfTextLine], page_lines: list[PdfTextLine],
+) -> bool:
+    """Recover a short prose tail discarded before paragraph grouping.
+
+    Require the retained next line to continue the same unfinished phrase
+    back at the heading's left edge. Leave P015 grouping unchanged.
+    """
+    lead, following = paragraph[:2]
+    if (
+        not _starts_with_bold_text(lead) or not lead.text.rstrip().endswith(".")
+        or not following.text.lstrip()[:1].islower() or not following.spans
+        or not 0 < following.bbox.y0 - lead.bbox.y1 <= MAX_PARAGRAPH_GAP_PT
+        or abs(following.bbox.x0 - lead.bbox.x0) > _SAME_ROW_Y_TOLERANCE_PT
+    ):
+        return False
+    tails = [
+        line for line in page_lines
+        if line.bbox.x0 >= lead.bbox.x1
+        and abs(line.bbox.y0 - lead.bbox.y0) <= _SAME_ROW_Y_TOLERANCE_PT
+        and line.text.strip()
+    ]
+    if len(tails) != 1:
+        return False
+    tail = tails[0]
+    if not tail.spans or not _is_short_extraction_remnant(tail):
+        return False
+    start, continuation = tail.spans[0], following.spans[0]
+    return bool(
+        start.font and start.size and not start.bold and not continuation.bold
+        and (start.font, start.size) == (continuation.font, continuation.size)
+        and 0 <= tail.bbox.x0 - lead.bbox.x1 <= MAX_CONTINUATION_PREFIX_GAP_PT
+        and abs(tail.bbox.x1 - following.bbox.x1) <= _SAME_ROW_Y_TOLERANCE_PT
+        and re.match(r"[A-Z][a-z]+", tail.text.strip()) and tail.text.strip()[-1].isalpha()
+        and _paragraph_starts_with_run_in_heading([lead, tail])
+    )
+
+
 def check_pdf_unnumbered_bold_heading(pdf_document: PdfDocument) -> list[AuditFinding]:
     """Emit P086 warnings for a bold run-in heading-shaped phrase with no
     section number and no recognized heading name.
@@ -149,7 +190,10 @@ def check_pdf_unnumbered_bold_heading(pdf_document: PdfDocument) -> list[AuditFi
         for paragraph in paragraphs:
             if len(paragraph) < 2:
                 continue
-            if not _paragraph_starts_with_run_in_heading(paragraph):
+            if not (
+                _paragraph_starts_with_run_in_heading(paragraph)
+                or _run_in_with_wrapped_prose(paragraph, page_lines)
+            ):
                 continue
 
             candidate_line = paragraph[0]

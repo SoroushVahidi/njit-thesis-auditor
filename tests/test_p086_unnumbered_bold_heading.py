@@ -295,3 +295,31 @@ def test_short_bold_label_lead_in_no_finding() -> None:
     doc = _doc(_page(33, _block(lead, tail, *_following_body(244.0))))
     findings = check_pdf_unnumbered_bold_heading(doc)
     assert _issue_types(findings) == []
+
+
+def _short_run_in(text: str, *, title: str = "An unnumbered synthetic heading.",
+                  continued: bool = True) -> PdfDocument:
+    lead, tail = _run_in_row(title, text, y0=220, y1=232, bold_x1=420)
+    rows = [lead, tail]
+    if continued:
+        rows.append(_regular_line(
+            "continues in regular prose at the body margin on the next line.",
+            x0=108, x1=540, y0=244, y1=256,
+        ))
+    return _doc(_page(3, _block(*rows)))
+
+
+def test_short_run_in_prose_rejoins_its_wrapped_continuation() -> None:
+    (finding,) = check_pdf_unnumbered_bold_heading(_short_run_in("The experiment"))
+    assert finding.details["issue_type"] == "bold_heading_without_section_number"
+    assert finding.details["bbox"] == "108.0,220.0,420.0,232.0"
+
+
+def test_short_run_in_needs_prose_continuity_and_an_unnumbered_heading() -> None:
+    assert not check_pdf_unnumbered_bold_heading(_short_run_in("The experiment", continued=False))
+    assert not check_pdf_unnumbered_bold_heading(_short_run_in("The experiment."))
+    assert not check_pdf_unnumbered_bold_heading(_short_run_in("x + 1"))
+    assert not check_pdf_unnumbered_bold_heading(_short_run_in("X"))
+    assert not check_pdf_unnumbered_bold_heading(
+        _short_run_in("The experiment", title="2.3.4.1 A numbered synthetic heading.")
+    )
