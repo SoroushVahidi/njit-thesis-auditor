@@ -539,3 +539,41 @@ def test_sparse_page_requires_immediate_prose_and_full_adjacent_calibration() ->
     doc = _sparse_heading()
     doc.pages[1].text_blocks[3].lines[0].text = "Figure 2.1 Synthetic caption that is long enough"
     assert not check_pdf_body_heading_spacing(doc)
+
+
+def _short_paragraph_end(
+    tmp_path: Path, *, last: str = "conditions.", gap: float = 82.8, pitch: float = 27.6,
+    previous_right: float = 510, font: str = "TestRegular", wrap: bool = True,
+) -> PdfDocument:
+    doc = _before_heading_document(tmp_path, gap=gap, wrap=wrap)
+    block = doc.pages[0].text_blocks[1]
+    block.lines.insert(0, _baseline_line(
+        "Earlier ordinary synthetic prose in this paragraph", 110, 510, 137.4,
+    ))
+    block.lines[-2] = _baseline_line(
+        "The text of the paragraph continues under these", 110, previous_right, 220.2,
+    )
+    block.lines[-1] = _baseline_line(last, 110, 163, 220.2 + pitch, font=font)
+    return doc
+
+
+def test_one_terminal_word_completes_prose_before_level_three_gap(tmp_path: Path) -> None:
+    (finding,) = check_pdf_body_heading_spacing(_short_paragraph_end(tmp_path))
+    assert finding.details["issue_type"] == _F05_ISSUE
+    assert finding.details["preceding_baseline_gap_pt"] == "82.8"
+    assert finding.details["body_pitch_pt"] == "27.6"
+
+
+@pytest.mark.parametrize("change", [
+    {"last": "Conditions."}, {"last": "unfinished"}, {"pitch": 14},
+    {"font": "OtherRegular"}, {"previous_right": 345}, {"gap": 27.6},
+])
+def test_terminal_word_does_not_establish_prose_on_its_own(
+    tmp_path: Path, change: dict[str, object],
+) -> None:
+    assert not check_pdf_body_heading_spacing(_short_paragraph_end(tmp_path, **change))
+
+
+def test_terminal_word_preserves_preceding_gap_boundary(tmp_path: Path) -> None:
+    assert not check_pdf_body_heading_spacing(_short_paragraph_end(tmp_path, gap=55.1))
+    assert len(check_pdf_body_heading_spacing(_short_paragraph_end(tmp_path, gap=55.2))) == 1

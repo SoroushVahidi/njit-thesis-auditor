@@ -434,11 +434,33 @@ def _preceding_heading_gap(
         following += 1
     if following + 1 >= len(rows):
         return None
-    evidence = [_prose_sample(row, page) for row in (*preceding, *rows[following:following + 2])]
+    evidence = [_prose_sample(row, page) for row in preceding]
+    if evidence[-1] is None and index > _PRECEDING_PROSE_LINES:
+        # A lone terminal word may fall below the ordinary prose text length.
+        # Require the full calibration run *before* it, a line reaching the
+        # prose edge, and the same font, indent and pitch through the word.
+        end = paragraph_end.text
+        if (
+            len(paragraph_end.lines) != 1 or not end.endswith(".")
+            or not end[:-1].isalpha() or not end.islower()
+            or preceding[-2].text.endswith((".", "!", "?"))
+        ):
+            return None
+        preceding = rows[index - _PRECEDING_PROSE_LINES - 1:index]
+        evidence = [_prose_sample(row, page) for row in preceding[:-1]]
+        tail = _regular_line_sample(paragraph_end.lines[0])
+        edge = median(row.bbox.x1 for row in preceding[:-2])
+        if (
+            tail is None or abs(preceding[-2].bbox.x1 - edge) > 1.5 * tail.size
+            or edge - preceding[-2].bbox.x1 >= paragraph_end.bbox.width
+        ):
+            return None
+        evidence.append(tail)
+    evidence.extend(_prose_sample(row, page) for row in rows[following:following + 2])
     if any(sample is None for sample in evidence):
         return None
-    upper = [sample for sample in evidence[:_PRECEDING_PROSE_LINES] if sample is not None]
-    lower = [sample for sample in evidence[_PRECEDING_PROSE_LINES:] if sample is not None]
+    upper = [sample for sample in evidence[:len(preceding)] if sample is not None]
+    lower = [sample for sample in evidence[len(preceding):] if sample is not None]
     first = upper[0]
     if any((row.font, row.size) != (first.font, first.size) for row in (*upper, *lower)):
         return None
@@ -459,7 +481,7 @@ def _preceding_heading_gap(
     # Compare at the same tenth-point precision used to serialize the result.
     if round(gap, 1) < round(2 * pitch, 1):
         return None
-    if _anchored_as_caption_or_list(page, rows[:index - _PRECEDING_PROSE_LINES], first, pitch):
+    if _anchored_as_caption_or_list(page, rows[:index - len(preceding)], first, pitch):
         return None
     if any(box.y0 < heading.bbox.y0 and paragraph_end.bbox.y1 < box.y1
            for box in [*(graphic.bbox for graphic in page.graphic_blocks), *page.horizontal_rules]):
