@@ -23,7 +23,7 @@ from __future__ import annotations
 import re
 
 from njit_auditor.models import AuditFinding, Severity
-from njit_auditor.pdf_models import PdfDocument, PdfPage
+from njit_auditor.pdf_models import PdfDocument, PdfPage, format_bbox_detail
 from njit_auditor.rules.pdf_frontmatter_heading_gate import (
     line_resolves_to_gate_heading,
     resolve_gate_heading_from_line,
@@ -360,12 +360,19 @@ def check_pdf_title_page_graduation_month(
 
     Silent when no Month-YYYY pattern is found on the title page.
     """
+    # The copyright checks use the degree and institution patterns above.
+    # Reuse their structural title-page evidence without an import cycle.
+    from njit_auditor.rules.pdf_copyright_page import _find_copyright_page, _find_title_page
+
     if not pdf_document.pages:
         return []
-    title_page = pdf_document.pages[0]
+    match = _find_title_page(pdf_document, _find_copyright_page(pdf_document))
+    # Retain the original first-page check for minimal documents. A merely
+    # positional guess before a copyright notice does not establish a title.
+    title_page = match.page if match and match.confidence == "high" else pdf_document.pages[0]
     for block in title_page.text_blocks:
         for line in block.lines:
-            cleaned = normalize_heading_text(line.text)
+            cleaned = normalize_heading_text(line.text_with_separators or line.text)
             m = _TITLE_PAGE_MONTH_YEAR_RE.match(cleaned)
             if m is None:
                 continue
@@ -385,6 +392,7 @@ def check_pdf_title_page_graduation_month(
                         "page_number": str(title_page.page_number),
                         "page_type": "title_page",
                         "issue_type": "title_page_graduation_month_invalid",
+                        "bbox": format_bbox_detail(line.bbox),
                         "detected_month": month,
                         "valid_months": "august, december, may",
                         "confidence": "high",
