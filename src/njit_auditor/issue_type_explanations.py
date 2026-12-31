@@ -57,6 +57,7 @@ _ISSUE_TYPE_LABELS: dict[str, str] = {
     # Page number sequence (P019)
     "page_number_sequence_error": "Page number sequence error",
     # Spacing
+    "bullet_item_not_single_spaced": "Wide spacing inside a bullet item",
     "possible_body_text_not_double_spaced": "Body text not double-spaced",
     "excessive_line_gap": "Excessive line gap",
     "blank_line_above_continuing_body_text": "Blank line above continuing body text",
@@ -371,6 +372,10 @@ _RULE_ISSUE_EXPLANATIONS: dict[tuple[str, str], str] = {
         "This means the ABSTRACT heading appears after the TABLE OF "
         "CONTENTS. NJIT requires the Abstract to appear before the Table "
         "of Contents."
+    ),
+    ("P023", "bullet_item_not_single_spaced"): (
+        "The first two lines inside this bullet item appear double-spaced. Single-space the "
+        "lines within the item and keep the normal gap between items."
     ),
     ("P023", "possible_body_text_not_double_spaced"): (
         "Body text on this page does not appear to use the required double line "

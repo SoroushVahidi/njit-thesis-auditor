@@ -44,6 +44,7 @@ Heuristic thresholds:
 from __future__ import annotations
 
 import re
+from itertools import pairwise
 from statistics import median
 
 from njit_auditor.models import AuditFinding, Severity
@@ -367,10 +368,60 @@ def _bullet_block_band_ranges(
     return bands
 
 
+def _wrapped_bullets(
+    page: PdfPage, lines: list[PdfTextLine], excluded: set[int],
+) -> list[AuditFinding]:
+    """Measure a hanging wrap from its own marker, never the gap between items."""
+    findings = []
+    for row, following in pairwise(_group_into_rows(lines)):
+        if len(row) != 1:
+            continue
+        first = row[0]
+        if (len(first.spans) < 2 or first.spans[0].text.strip() != "•"
+                or len(first.text) < MIN_LINE_TEXT_LEN or id(first) in excluded):
+            continue
+        start = first.spans[1]
+        size = start.size
+        if not size or size <= 0 or first.baseline_y is None or start.bbox.x0 <= first.bbox.x0:
+            continue
+        # A wrapped line may itself be split into several same-baseline runs.
+        lower = min(following, key=lambda line: line.bbox.x0)
+        if (
+            not lower.spans or lower.baseline_y is None or lower.spans[0].size != size
+            or abs(lower.bbox.x0 - start.bbox.x0) > _ROW_Y_TOLERANCE_PT
+            or BULLET_PREFIX_RE.match(lower.text) or CAPTION_PREFIX_RE.match(lower.text)
+            or PAGE_NUM_RE.match(lower.text) or any(id(line) in excluded for line in following)
+        ):
+            continue
+        pitch = lower.baseline_y - first.baseline_y
+        if abs(pitch - 2 * size) > _ROW_Y_TOLERANCE_PT:
+            continue
+        box = BBox(
+            x0=first.bbox.x0, y0=first.bbox.y0, x1=first.bbox.x1,
+            y1=max(line.bbox.y1 for line in following),
+        )
+        findings.append(AuditFinding(
+            rule_id="P023", page=page.page_number, severity=Severity.WARNING,
+            message="The wrapped lines within this bullet item appear double-spaced.",
+            details={
+                "issue_type": "bullet_item_not_single_spaced",
+                "bbox": format_bbox_detail(box),
+                "line_pitch_pt": f"{pitch:.2f}",
+                "font_size_pt": f"{size:.2f}",
+                "suggested_fix": (
+                    "Single-space the lines within this bullet item. "
+                    "Keep the spacing between separate items."
+                ),
+            },
+        ))
+    return findings
+
+
 def check_pdf_body_spacing(pdf_doc: PdfDocument) -> list[AuditFinding]:
     """Emit P023 warnings when body text appears not to be double-spaced.
 
-    One finding per affected page. Requires strong evidence: ≥ 8 suspicious gaps,
+    Check hanging bullet wraps independently of ordinary text.
+    One prose finding per affected page. Requires strong evidence: ≥ 8 suspicious gaps,
     ≥ 60% of measured pairs suspicious, AND median ratio < 1.55. No body text
     is included in the finding message or details.
     """
@@ -417,6 +468,13 @@ def check_pdf_body_spacing(pdf_doc: PdfDocument) -> list[AuditFinding]:
         )
         figure_bands = _figure_caption_band_ranges(all_lines, page_font_size)
         bullet_bands = _bullet_block_band_ranges(all_lines, page_font_size)
+        if bullet_bands:
+            excluded = {
+                id(line) for line in all_lines
+                if line_in_table(line, regions) or _line_in_bands(line, table_bands)
+                or _line_in_bands(line, figure_bands)
+            }
+            findings.extend(_wrapped_bullets(page, all_lines, excluded))
 
         body_lines = [
             line

@@ -322,6 +322,9 @@ _ISSUE_TEMPLATES: dict[tuple[str, str], str] = {
         "variant. NJIT requires the exact canonical phrase '{expected_heading}'."
     ),
     # --- P023 body spacing ---
+    ("P023", "bullet_item_not_single_spaced"): (
+        "The wrapped lines within a bullet item on page {page} appear double-spaced."
+    ),
     ("P023", "possible_body_text_not_double_spaced"): (
         "Body text on page {page} does not appear to be double-spaced. "
         "NJIT requires body text to be double-spaced, except for tables, figure "
