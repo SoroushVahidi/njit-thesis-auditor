@@ -753,6 +753,9 @@ _ISSUE_TEMPLATES: dict[tuple[str, str], str] = {
         "The Figure column heading already labels the numbered List of Figures entries on "
         "page {page}. Remove the repeated Figure label from the individual entries."
     ),
+    ("P045", "biosketch_publication_terminal_period_review"): (
+        "This publication entry ends with a year without a final period."
+    ),
     ("P045", "biosketch_publication_date_repeated"): (
         "A Biographical Sketch publication entry on page {page} repeats its publication year."
     ),
@@ -1067,6 +1070,9 @@ _ISSUE_REMEDIATION_OVERRIDES: dict[tuple[str, str], str] = {
     ),
     # P045's card remediation covers numbering and spacing together; each
     # finding gets only the fix for its own problem.
+    ("P045", "biosketch_publication_terminal_period_review"): (
+        "Check your citation style. If it uses final periods, add one after the year."
+    ),
     ("P045", "biosketch_publication_entry_numbered"): (
         "Remove the number or label (such as [1] or 1.) in front of each "
         "publication or presentation entry. Keep the same citation format as the "

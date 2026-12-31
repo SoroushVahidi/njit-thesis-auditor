@@ -14,14 +14,15 @@ Presentations single-spaced with a blank line between entries?"):
 Q029 (hanging indent) is not enforced. Ester confirmed on 2026-10-05 that a
 hanging indent is not mandatory: entries without one are acceptable. Hanging
 geometry is still read, but only to tell where one entry ends and the next
-begins; its absence is never reported.
+begins. Its absence is never reported. In a hanging citation with a quoted,
+period-terminated title, review a bare final publication year for punctuation.
 
 Only the Publications/Presentations section of the BIOGRAPHICAL SKETCH page is
 inspected (education bullets belong to P047). Entries are separated by visible
 entry labels ("[1]", "(2)", "3.") when present, otherwise by hanging-indent
-geometry; a section whose entries cannot be separated is skipped. Does not
-read or quote publication text, author names, citation content, or
-biographical prose. Does not duplicate P015 (general indentation), P043
+geometry. A section whose entries cannot be separated is skipped. Findings
+never quote publication text, author names, citation content or biographical
+prose. Does not duplicate P015 (general indentation), P043
 (Acknowledgements), P044 (Abstract), P047 (education bullets), or P067
 (publication ordering).
 """
@@ -34,7 +35,12 @@ from statistics import median as _median
 
 from njit_auditor.models import AuditFinding, Severity
 from njit_auditor.pdf_models import BBox, PdfDocument, PdfPage, PdfTextLine, format_bbox_detail
-from njit_auditor.rules.pdf_citation_dates import date_highlights, repeated_publication_date
+from njit_auditor.rules.pdf_citation_dates import (
+    _DISTINCT_DATE_CONTEXT,
+    _IDENTIFIER,
+    date_highlights,
+    repeated_publication_date,
+)
 from njit_auditor.rules.pdf_frontmatter_heading_gate import find_gate_heading_page_and_y
 
 HANGING_THRESHOLD_PT = 12.0
@@ -307,10 +313,56 @@ def _numbering_style(row: _Row) -> str:
     return "number_with_period" if re.match(r"\d+\.", text) else "number_with_parenthesis"
 
 
+def _terminal_period_review(
+    document: PdfDocument, page: PdfPage, entry: list[_Row], index: int,
+) -> AuditFinding | None:
+    """Review the end of a quoted citation without prescribing a bibliography style."""
+    last = entry[-1]
+    # PDF extraction can drop a whitespace-only run between comma and year.
+    year = re.search(r",\s*((?:19|20)\d{2})$", last.text)
+    if len(entry) < 2 or not year:
+        return None
+    text = " ".join(row.text for row in entry)
+    if (
+        _IDENTIFIER.search(text) or _DISTINCT_DATE_CONTEXT.search(text)
+        or len(re.findall(r"\b(?:19|20)\d{2}\b", text)) != 1
+    ):
+        return None
+    # The PDF may use a closing double quote for both delimiters. The period
+    # inside the quoted title belongs to the title, not to the whole entry.
+    parts = re.split(r'["“”]', text)
+    if len(parts) != 3:
+        return None
+    authors, title, venue = parts
+    if (
+        not authors.rstrip().endswith(",") or not re.search(r"\b[A-Z]\.", authors)
+        or not title.rstrip().endswith(".") or not any(c.isalpha() for c in title)
+        or not any(c.isalpha() for c in venue)
+    ):
+        return None
+    row = BBox(x0=last.x0, y0=last.y0, x1=last.x1, y1=last.y1)
+    target = date_highlights(document, page, [(row, year[1])])
+    if not target:
+        return None
+    return AuditFinding(
+        rule_id="P045", severity=Severity.WARNING, page=page.page_number,
+        message="Check the final period after the publication year.",
+        details={
+            "issue_type": "biosketch_publication_terminal_period_review",
+            "entry_index": str(index),
+            "triage_tier": "review",
+            "suggested_fix": (
+                "Check your citation style. If it uses final periods, add one after the year."
+            ),
+            **target,
+        },
+    )
+
+
 def check_pdf_biosketch_publication_layout(
     pdf_document: PdfDocument,
 ) -> list[AuditFinding]:
-    """Emit P045 warnings for numbered or mis-spaced Bio Sketch publication entries."""
+    """Check Bio Sketch publication numbering, spacing, dates and final punctuation."""
     result = _find_biosketch_page_and_heading_y(pdf_document)
     if result is None:
         return []
@@ -345,6 +397,10 @@ def check_pdf_biosketch_publication_layout(
 
     entries, method = _split_entries(rows)
     for entry_index, entry in enumerate(entries):
+        if method == "hanging_indent":
+            review = _terminal_period_review(pdf_document, page, entry, entry_index)
+            if review:
+                findings.append(review)
         duplicate = repeated_publication_date([row.text for row in entry])
         if duplicate is None:
             continue

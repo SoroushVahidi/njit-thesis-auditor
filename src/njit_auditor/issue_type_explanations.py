@@ -124,6 +124,7 @@ _ISSUE_TYPE_LABELS: dict[str, str] = {
     # Approval page
     "lot_repeated_table_label": "Repeated Table label in the List of Tables",
     "lof_repeated_figure_label": "Repeated Figure label in the List of Figures",
+    "biosketch_publication_terminal_period_review": "Period after publication year",
     "biosketch_publication_date_repeated": "Repeated Biographical Sketch publication date",
     "references_publication_date_repeated": "Repeated publication date in References",
     "references_justification_differs_from_body": "Reference justification differs from the body",
@@ -896,6 +897,10 @@ _RULE_ISSUE_EXPLANATIONS: dict[tuple[str, str], str] = {
         "This means an Abstract paragraph after the first appears flush-left "
         "where NJIT expects a first-line indent. Apply a first-line indent "
         "to each subsequent Abstract paragraph."
+    ),
+    ("P045", "biosketch_publication_terminal_period_review"): (
+        "The quoted title ends with a period, but the citation ends with a bare year. "
+        "Check whether your citation style calls for a period after the year."
     ),
     ("P045", "biosketch_publication_date_repeated"): (
         "In this Biographical Sketch entry, the publication year after the authors "

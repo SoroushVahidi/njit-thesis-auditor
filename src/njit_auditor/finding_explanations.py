@@ -665,6 +665,10 @@ _EXPLANATION_TEMPLATES: dict[tuple[str, str], str] = {
         "The highlighted caption lines appear widely spaced. Apply single line spacing "
         "within the figure description or table title, then check the exported PDF."
     ),
+    ("P045", "biosketch_publication_terminal_period_review"): (
+        "The quoted title ends with a period, but the citation ends with a bare year. "
+        "Check whether your citation style calls for a period after the year."
+    ),
     ("P017", "figure_description_spans_pages"): (
         "The figure description continues across a page break."
     ),
