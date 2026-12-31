@@ -364,6 +364,10 @@ _EXPLANATION_TEMPLATES: dict[tuple[str, str], str] = {
         "This explanation applies only to Level 4 — other heading levels use "
         "different capitalization rules."
     ),
+    ("P027", "level4_text_starts_on_next_line"): (
+        "The paragraph appears to start below the Level 4 heading. "
+        "Begin the paragraph on the same line after the heading period."
+    ),
     ("P027", "level4_sentence_case_or_punctuation_issue"): (
         "A Level 4 heading (numbered like 1.1.1.1) on this page may be missing "
         "its required terminal period. "

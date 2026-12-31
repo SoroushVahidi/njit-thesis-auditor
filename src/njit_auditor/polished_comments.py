@@ -267,6 +267,10 @@ _ISSUE_TEMPLATES: dict[tuple[str, str], str] = {
         "Sentence case is expected. NJIT requires Level 4 headings to use Sentence "
         "case, ending with a period."
     ),
+    ("P027", "level4_text_starts_on_next_line"): (
+        "The paragraph appears to start below the Level 4 heading on page {page}. "
+        "Begin the paragraph on the same line after the heading period."
+    ),
     ("P027", "level4_sentence_case_or_punctuation_issue"): (
         "A Level 4 heading (e.g. 1.1.1.1) on page {page} may be missing its "
         "required terminal period. NJIT requires Level 4 headings to end with a "
@@ -940,6 +944,9 @@ _ISSUE_REMEDIATION_OVERRIDES: dict[tuple[str, str], str] = {
     ("P027", "level2_title_case_issue"): "Use title case for this Level 2 heading.",
     ("P027", "level3_sentence_case_issue"): "Use sentence case for this Level 3 heading.",
     ("P027", "level4_sentence_case_issue"): "Use sentence case for this Level 4 heading.",
+    ("P027", "level4_text_starts_on_next_line"): (
+        "Start the paragraph on the same line after the heading period."
+    ),
     ("P027", "level4_sentence_case_or_punctuation_issue"): (
         "Add a period at the end of this Level 4 heading."
     ),

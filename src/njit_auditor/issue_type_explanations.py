@@ -78,6 +78,7 @@ _ISSUE_TYPE_LABELS: dict[str, str] = {
     "level1_not_all_caps": "Level-1 heading not all caps",
     "level2_title_case_issue": "Level-2 heading not title case",
     "level3_sentence_case_issue": "Level-3 heading not sentence case",
+    "level4_text_starts_on_next_line": "Paragraph starts below a Level 4 heading",
     "level4_sentence_case_issue": "Level-4 heading not sentence case",
     "level4_sentence_case_or_punctuation_issue": "Level-4 heading missing terminal period",
     "level5_sentence_case_issue": "Level-5 heading not sentence case",
@@ -323,6 +324,10 @@ _RULE_ISSUE_EXPLANATIONS: dict[tuple[str, str], str] = {
         "Title Case where Sentence case is expected. NJIT requires Level 4 "
         "headings to use Sentence case, ending with a period. This applies "
         "only to Level 4 headings."
+    ),
+    ("P027", "level4_text_starts_on_next_line"): (
+        "The paragraph appears to start below the Level 4 heading. "
+        "Begin the paragraph on the same line after the heading period."
     ),
     ("P027", "level4_sentence_case_or_punctuation_issue"): (
         "This means a Level 4 heading (numbered like 1.1.1.1) appears to be "

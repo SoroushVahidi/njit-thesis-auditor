@@ -7,7 +7,7 @@ NJIT expectations (Titles Examples Level 1 to 5.docx):
   Level 1: ALL CAPS, bold, centered  — P014 covers named front-matter; P027 covers body chapters.
   Level 2: Title Case, bold          — supplementary to P020 (adds coverage for non-bold PDFs).
   Level 3: Sentence case, bold       — flagged when title-case-like (≥2 non-first caps words).
-  Level 4: Sentence case, period     — flagged when title-case-like or missing terminal period.
+  Level 4: Sentence case, period, with body text starting on the same line.
   Level 5: Sentence case, period, italic — same checks; italic detection is unreliable.
 
 Q-rule basis: Q051 (Level 3 sentence case).
@@ -23,8 +23,9 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
+from njit_auditor.digital_commons_wrapper import page_identity
 from njit_auditor.models import AuditFinding, Severity
-from njit_auditor.pdf_layout import join_content_span_texts
+from njit_auditor.pdf_layout import join_content_span_texts, open_pdf_source
 from njit_auditor.pdf_models import BBox, PdfDocument, PdfPage, PdfTextLine, format_bbox_detail
 from njit_auditor.rules.pdf_headings import (
     BOLD_FONT_HINT_RE,
@@ -172,9 +173,9 @@ def _is_bold_line(line: PdfTextLine) -> bool:
     """Return True when the line's text is (mostly) bold.
 
     Per Titles Examples Level 1 to 5.docx, numbered Level 2-5 headings are all
-    bold and stand on their own line — a body sentence that merely starts with
-    a decimal-looking number (e.g. a statistic like "68.4 percent...") is
-    neither. Requiring bold before treating a numbered-pattern match as a real
+    bold, including run-in titles. A body sentence can also start with a
+    decimal-looking number (e.g. a statistic like "68.4 percent...").
+    Requiring bold before treating a numbered-pattern match as a real
     heading candidate is what keeps such sentences from being misclassified.
     """
     if not line.spans:
@@ -796,6 +797,77 @@ def _check_line(
     return results
 
 
+def _level_four_run_in_layout(pdf_doc: PdfDocument, page: PdfPage) -> list[AuditFinding]:
+    """Check a complete parent, run-in title and following prose sequence.
+
+    The parent and child can share the top of a page. Require the prose
+    itself to be in the body and to establish the local line pitch.
+    """
+    from njit_auditor.rules.pdf_body_spacing import _is_body_text_line
+    from njit_auditor.rules.pdf_table_regions import line_in_table, table_regions
+
+    if page.page_rotation or page.is_visually_landscape or page.text_extraction_unavailable:
+        return []
+    lines = sorted(
+        (line for block in page.text_blocks for line in block.lines if line.text.strip()),
+        key=lambda line: (line.bbox.y0, line.bbox.x0),
+    )
+    results: list[AuditFinding] = []
+    for i, title in enumerate(lines):
+        match = _L4_RE.fullmatch(title.text.strip())
+        if not match or not i or i + 2 >= len(lines) or not match[2].endswith("."):
+            continue
+        parent, prose, following = lines[i - 1], lines[i + 1], lines[i + 2]
+        section = _L3_RE.fullmatch(parent.text.strip())
+        if (
+            not section or section[1] != match[1].rsplit(".", 1)[0]
+            or not _is_qualified_heading(match[2]) or not _is_qualified_heading(section[2])
+            or not _is_bold_line(parent) or not _is_bold_line(title)
+            or any(not s.bold for s in title.spans if s.text.strip())
+            or not all(
+                _is_body_text_line(line, page.height) and not _is_bold_line(line)
+                for line in (prose, following)
+            )
+            or any(
+                line.line_dir not in (None, (1.0, 0.0))
+                or abs(line.bbox.x0 - title.bbox.x0) > _SPLIT_BASELINE_TOLERANCE_PT
+                for line in (parent, prose, following, title)
+            )
+        ):
+            continue
+        if title.baseline_y is None or prose.baseline_y is None or following.baseline_y is None:
+            continue
+        pitch = following.baseline_y - prose.baseline_y
+        if (
+            parent.bbox.y1 > title.bbox.y0 or title.bbox.y1 > prose.bbox.y0
+            or prose.bbox.y1 > following.bbox.y0
+            or abs(prose.baseline_y - title.baseline_y - pitch) > _SPLIT_BASELINE_TOLERANCE_PT
+            or line_in_table(title, table_regions(page))
+        ):
+            continue
+        # A long heading can wrap naturally. Check the actual first word
+        # against the space left on the heading line before reporting a break.
+        start = prose.text.split()[0]
+        if not start.isalpha() or not start[0].isupper():
+            continue
+        with open_pdf_source(pdf_doc.pdf_source) as source:
+            physical = source[page_identity(page).original_page_index]
+            box = prose.bbox
+            words = physical.get_text("words", clip=(box.x0, box.y0, box.x1, box.y1))
+        if len(words) < 2 or words[0][4] != start:
+            continue
+        if title.bbox.x1 + words[1][0] - words[0][0] > prose.bbox.x1:
+            continue
+        results.append(_finding(
+            page.page_number, issue_type="level4_text_starts_on_next_line",
+            inferred_level="4", heading_pattern=match[1],
+            message="The paragraph starts below the Level 4 heading.",
+            expected_or_reason="Start the paragraph on the same line after the heading period.",
+            line_preview=title.text, confidence="medium", bbox=title.bbox,
+        ))
+    return results
+
+
 def check_pdf_heading_level_styles(pdf_doc: PdfDocument) -> list[AuditFinding]:
     """Emit P027 warnings for numbered headings that violate expected level-specific style.
 
@@ -809,6 +881,7 @@ def check_pdf_heading_level_styles(pdf_doc: PdfDocument) -> list[AuditFinding]:
             continue
         if _page_has_any_heading(page, _TOC_LIST_HEADINGS):
             continue
+        findings.extend(_level_four_run_in_layout(pdf_doc, page))
         merged = _split_number_headings(page)
         for block in page.text_blocks:
             lines = [merged.get(id(line), line) for line in block.lines]

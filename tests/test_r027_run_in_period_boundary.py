@@ -1038,3 +1038,45 @@ def test_balanced_expression_parser_stack_budget() -> None:
     finally:
         sys.setprofile(previous)
     assert peak < 310  # Previously unbalanced input reached about 601 frames.
+
+
+@pytest.mark.parametrize(
+    ("number", "same_row", "narrow", "expected"),
+    [
+        ("2.1.3.1", False, False, True),
+        ("2.1.3.1", True, False, False),
+        ("2.1.3.1", False, True, False),
+        ("2.1.4.1", False, False, False),
+        ("2.1.3.1.2", False, False, False),
+    ],
+)
+def test_level_four_body_starts_below_heading_with_room_for_first_word(
+    tmp_path: Path, number: str, same_row: bool, narrow: bool, expected: bool,
+) -> None:
+    from njit_auditor.polished_comments import resolve_suggested_fix_for_display
+    from njit_auditor.report_outputs import audit_findings_to_json_dict
+
+    path = tmp_path / "run-in.pdf"
+    with pymupdf.open() as pdf:
+        page = pdf.new_page(width=612, height=792)
+        page.insert_text((108, 80), "2.1.3 Parent section", fontname="tibo", fontsize=12)
+        title = f"{number} Synthetic procedure."
+        page.insert_text((108, 108), title, fontname="tibo", fontsize=12)
+        if same_row:
+            page.insert_text((300, 108), "Prose begins here.", fontname="tiro", fontsize=12)
+        prose = "Measurements were repeated across all available samples for the final comparison."
+        if narrow:
+            prose = "Measurements were taken in order."
+        page.insert_text((108, 136), prose, fontname="tiro", fontsize=12)
+        page.insert_text((108, 164), prose, fontname="tiro", fontsize=12)
+        pdf.save(path)
+    results = check_pdf_heading_level_styles(load_pdf_layout(str(path)))
+    issue = "level4_text_starts_on_next_line"
+    hits = [r for r in results if r.details["issue_type"] == issue]
+    assert bool(hits) is expected
+    if expected:
+        assert hits[0].rule_id == "P027"
+        assert "same line" in resolve_suggested_fix_for_display("P027", issue)
+        assert audit_findings_to_json_dict(hits, {"audit_type": "pdf"})["findings"][0][
+            "student_visible_problem"
+        ]
