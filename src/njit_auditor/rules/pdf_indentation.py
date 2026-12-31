@@ -307,13 +307,9 @@ def _is_section_heading_line(line: PdfTextLine) -> bool:
         return False
     if _BODY_SECTION_HEADING_RE.match(clean) or _BODY_CHAPTER_HEADING_RE.match(clean):
         return True
-    # Some PDFs join the visible gaps between a numbered run-in heading, its
-    # bold title, and regular prose into one string. Use the retained spans
-    # to identify the heading boundary without exempting numeric-led prose.
-    if len(line.spans) >= 2 and line.spans[0].bold and not line.spans[1].bold:
-        if re.fullmatch(r"(?:figure|table)\s+\d+(?:[.-]\d+)*[.:]?", line.spans[0].text.strip(),
-                        re.IGNORECASE):
-            return True
+    # A run-in section needs a number, bold title and regular prose, even
+    # when the PDF joins them. A bold figure or table label followed by a
+    # description is a caption and does not start a new section.
     if len(line.spans) < 3:
         return False
     number, title, prose = line.spans[:3]
