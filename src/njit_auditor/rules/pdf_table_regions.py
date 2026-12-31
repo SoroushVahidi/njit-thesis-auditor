@@ -79,6 +79,63 @@ def _has_columns(header: list[PdfTextLine]) -> bool:
     )
 
 
+def _numbered_title_start(line: PdfTextLine) -> bool:
+    spans = [span for span in line.spans if span.text.strip()]
+    if not spans or not spans[0].bold:
+        return False
+    label = spans[0].text.strip()
+    # Some PDFs place the bold word and its number in separate text runs.
+    if label.casefold() == "table" and len(spans) > 1 and spans[1].bold:
+        label += " " + spans[1].text.strip()
+    return bool(_TITLE_LABEL_RE.fullmatch(label))
+
+
+def in_one_ruled_table(page: PdfPage, targets: list[PdfTextLine]) -> bool:
+    """Confirm grouped margin targets belong to one table in reading coordinates.
+
+    Use the end of the entire title block for wrapped titles. The header's
+    top rule may start after a stub column, but the separator and bottom
+    must span the same columns. This is presentation evidence only.
+    """
+    if len(page.horizontal_rules) < 3 or not targets:
+        return False
+    titles = sorted(
+        (b.bbox for b in page.text_blocks if b.lines and _numbered_title_start(b.lines[0])),
+        key=lambda box: box.y0,
+    )
+    if not titles:
+        return False
+    lines = [line for block in page.text_blocks for line in block.lines if line.text.strip()]
+    for i, title in enumerate(titles):
+        limit = titles[i + 1].y0 if i + 1 < len(titles) else page.height
+        rules = sorted(
+            (r for r in page.horizontal_rules if title.y1 < r.y0 < limit),
+            key=lambda r: r.y0,
+        )
+        if len(rules) < 3 or rules[0].y0 - title.y1 > TABLE_RULE_TOP_GAP_PT:
+            continue
+        top = rules[0]
+        for group in aligned_table_rules(rules[1:]):
+            if len(group) < 2:
+                continue
+            group.sort(key=lambda r: r.y0)
+            separator, bottom = group[0], group[-1]
+            if (
+                abs(top.x1 - separator.x1) > TABLE_RULE_EDGE_TOLERANCE_PT
+                or top.x0 < separator.x0 - TABLE_RULE_EDGE_TOLERANCE_PT
+            ):
+                continue
+            box = BBox(x0=separator.x0, x1=separator.x1, y0=top.y0, y1=bottom.y1)
+            if not all(line_in_table(line, [box]) for line in targets):
+                continue
+            inside = [line for line in lines if line_in_table(line, [box])]
+            header = [line for line in inside if _mid_y(line.bbox) < separator.y0]
+            body = [line for line in inside if _mid_y(line.bbox) > separator.y1]
+            if _has_columns(header) and _has_columns(body):
+                return True
+    return False
+
+
 def _borderless_region(title: PdfTextLine, lines: list[PdfTextLine]) -> BBox | None:
     """Require repeated, separated column starts below a recognized table title."""
     rows: list[list[PdfTextLine]] = []

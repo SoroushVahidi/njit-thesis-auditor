@@ -23,6 +23,7 @@ from njit_auditor.pdf_models import (
     format_bbox_detail,
 )
 from njit_auditor.rules.pdf_page_numbers import PAGE_NUM_RE, _is_top_or_bottom_zone
+from njit_auditor.rules.pdf_table_regions import in_one_ruled_table
 
 INCH_TO_PT = 72.0
 LEFT_MARGIN_PT = 1.5 * INCH_TO_PT
@@ -957,6 +958,16 @@ def run_pdf_margin_rule(
             # docs/status/ester_sample_b_p011_margin_low_overflow.md.
             if confidence == "low":
                 continue
+
+            # The caption can fit while the cells overflow. Refine the advice
+            # only after all margin decisions, using every line on this side.
+            if (
+                side in (MarginSide.LEFT, MarginSide.RIGHT)
+                and content_kind == "text_paragraph"
+                and page_context in {"general", "body"}
+                and in_one_ruled_table(page, [v.line for v in violations])
+            ):
+                content_kind = "table_layout"
 
             # `bbox` stays the union of every violating line's box, unchanged, for
             # backward compatibility with any consumer reading a single box (e.g.
