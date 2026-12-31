@@ -1106,6 +1106,15 @@ def _check_reference_dates_and_alignment(
         entries, _ = _anchored_entries(rows)
         starts = [i for i, row in enumerate(rows) if _NUMBERED_ENTRY_RE.match(row.text)]
         if starts:
+            # In a bracketed list an indented "2020. ..." is a continuation,
+            # not a reference label. Preserve it for date and venue matching.
+            bracketed = [rows[i].bbox.x0 for i in starts if rows[i].text.lstrip().startswith("[")]
+            if bracketed:
+                label_x = min(bracketed)
+                starts = [
+                    i for i in starts
+                    if rows[i].bbox.x0 <= label_x + 2 or rows[i].text.lstrip().startswith("[")
+                ]
             if pending and starts[0] and page.page_number == pending[-1][0].page_number + 1:
                 previous = _NUMBERED_ENTRY_RE.match(pending[0][1].text)
                 current = _NUMBERED_ENTRY_RE.match(rows[starts[0]].text)

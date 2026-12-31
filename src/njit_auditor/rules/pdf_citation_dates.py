@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Iterator
 from dataclasses import dataclass
 
 from njit_auditor.pdf_layout import open_pdf_source
@@ -19,14 +20,47 @@ _DISTINCT_DATE_CONTEXT = re.compile(
     r"(?i)\b(?:accessed|retrieved|updated|reprinted|copyright|originally published|"
     r"first published|published online|online first|revised|edition|forthcoming)\b"
 )
+_MONTH = (
+    r"(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|"
+    r"Jul(?:y)?|Aug(?:ust)?|Sept?(?:ember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\.?"
+)
 _VENUE_DATE = re.compile(
     r"\b(?:(?:article|art\.?)\s+[a-z]{0,8}\d{1,12}(?:\.\d+)?|"
     r"\d{1,4}(?:\s*,\s*\d{1,4}|\s*\(\s*\d{1,4}\s*\))?)"
-    r"\s+(?P<date>\(\s*(?:(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|"
-    r"Jul(?:y)?|Aug(?:ust)?|Sept?(?:ember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\.?\s+)?"
+    rf"\s+(?P<date>\(\s*(?:{_MONTH}\s+)?"
     r"(?P<year>19\d{2}|20\d{2})\s*\))(?=\s*[,.;]|\s+\d+[–—-]\d+\b|\s*$)",
     re.IGNORECASE,
 )
+_MONTH_DATE = re.compile(
+    rf"(?P<date>\(\s*{_MONTH}\s+(?P<year>19\d{{2}}|20\d{{2}})\s*\))", re.I
+)
+_PUBLISHER_LOCATION = re.compile(
+    r"\.\s+[^.,;:]*\b(?:association|press|publishing|publishers|society|foundation)\b"
+    r"[^.,;:]*,(?:\s+[^.,;:]+,)+\s*$", re.I,
+)
+_JOURNAL_NAME = re.compile(r"\.\s+(?:journal|transactions) (?:of|on) [^.,;:()]+\s+$", re.I)
+
+
+def _venue_dates(tail: str, original: str) -> Iterator[re.Match[str]]:
+    yield from _VENUE_DATE.finditer(tail)
+    # Without volume/issue evidence, distinguish a publisher's imprint from
+    # the date of the conference itself. Require a location and a page range.
+    for match in _MONTH_DATE.finditer(tail):
+        before = tail[:match.start()]
+        after = original[match.end():]
+        if (
+            ". In " in before
+            and _PUBLISHER_LOCATION.search(before)
+            and re.match(r",\s+\d+[–—-]\d+\b", after)
+        ):
+            yield match
+        elif (
+            _JOURNAL_NAME.search(before)
+            and after.startswith(". ")
+            and _IDENTIFIER.fullmatch(after[2:])
+        ):
+            # An unnumbered journal citation must end with a source identifier.
+            yield match
 
 
 @dataclass(frozen=True)
@@ -55,6 +89,7 @@ def repeated_publication_date(rows: list[str]) -> RepeatedDate | None:
     if first is None:
         return None
     authors = joined[start:first.start()]
+    authors = authors.removesuffix(" et al")
     # An alias in parentheses and a surname particle before an apostrophe
     # are both compatible with an otherwise ordinary author list.
     authors = re.sub(r"\(([A-Z][^\W\d_]+)\)", r"\1", authors)
@@ -70,8 +105,9 @@ def repeated_publication_date(rows: list[str]) -> RepeatedDate | None:
 
     # Mask identifiers without changing line offsets. A format that explicitly
     # names a different date event requires human interpretation.
-    tail = _IDENTIFIER.sub(lambda match: " " * len(match[0]), joined[first.end():])
-    for match in _VENUE_DATE.finditer(tail):
+    original = joined[first.end():]
+    tail = _IDENTIFIER.sub(lambda match: " " * len(match[0]), original)
+    for match in _venue_dates(tail, original):
         year = match["year"]
         earlier = tail[:match.start()]
         if (
