@@ -282,6 +282,12 @@ def has_curated_issue_type_title(rule_id: str, issue_type: str) -> bool:
 # Student-facing explanations
 # ---------------------------------------------------------------------------
 
+_TITLE_CASE_GUIDANCE = (
+    "Capitalize major words and the first word of the title or subtitle. "
+    "Keep articles, prepositions, and conjunctions lowercase unless they start "
+    "the title or subtitle. Preserve acronyms."
+)
+
 _RULE_ISSUE_EXPLANATIONS: dict[tuple[str, str], str] = {
     ("P012", "pdf_annotation_detected"): (
         "This means the uploaded PDF already contains an annotation, comment, "
@@ -315,10 +321,7 @@ _RULE_ISSUE_EXPLANATIONS: dict[tuple[str, str], str] = {
         "NJIT requires a 1.5-inch left margin and 1-inch top, right, and bottom margins."
     ),
     ("P020", "possible_title_capitalization_issue"): (
-        "This means a Level 2 heading or table title appears to violate NJIT "
-        "title-case rules: the first word, last word, or a major word (4+ "
-        "letters) is not capitalized. Capitalize the flagged word so the "
-        "title-like text follows Title Case."
+        "Level 2 headings and table titles use Title Case. " + _TITLE_CASE_GUIDANCE
     ),
     ("P027", "level1_not_all_caps"): (
         "This means a Level 1 heading (a CHAPTER or APPENDIX title) does not "
@@ -806,8 +809,7 @@ _RULE_ISSUE_EXPLANATIONS: dict[tuple[str, str], str] = {
         "Case, and Level 3 uses sentence case."
     ),
     ("P024", "list_of_tables_title_case"): (
-        "This means a List of Tables entry may not use Title Case or may include "
-        "terminal punctuation."
+        "Titles in the List of Tables use Title Case. " + _TITLE_CASE_GUIDANCE
     ),
     ("P024", "list_of_figures_title_case"): (
         "This means a figure description in the List of Figures may not use sentence case."
