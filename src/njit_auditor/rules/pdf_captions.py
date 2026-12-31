@@ -645,14 +645,24 @@ def check_pdf_captions(pdf_document: PdfDocument) -> list[AuditFinding]:
             # in P024 to avoid duplicate List of Figures findings.
         elif caption.context == "body":
             if caption.caption_type == "figure":
-                if end_is_resolved and not has_terminal_caption_punctuation(terminal_text):
-                    issue_type = "missing_terminal_punctuation"
-                    confidence = "high"
-                    message = "Figure caption appears to be missing terminal punctuation."
-                elif (
+                missing = end_is_resolved and not has_terminal_caption_punctuation(terminal_text)
+                if missing:
+                    findings.append(_caption_finding(
+                        caption, "missing_terminal_punctuation", "high",
+                        "Figure caption appears to be missing terminal punctuation.",
+                        end_lines=end_lines,
+                    ))
+                # A missing period does not invalidate a complete description.
+                # Keep the case check on the measured rows, separate from the
+                # final-row punctuation highlight.
+                complete_without_period = (
+                    missing and end_lines and caption.title_bbox is not None
+                    and caption.title_bbox.y1 == end_lines[-1].bbox.y1
+                )
+                if (
                     has_terminal_caption_punctuation(caption.caption_body)
-                    and _likely_sentence_case_issue(caption.caption_body)
-                ):
+                    or complete_without_period
+                ) and _likely_sentence_case_issue(caption.caption_body):
                     issue_type = "possible_sentence_case_issue"
                     confidence = "low"
                     message = "Figure caption may not follow likely sentence-case style."

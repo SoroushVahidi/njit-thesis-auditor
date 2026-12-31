@@ -138,3 +138,25 @@ def test_script_split_uses_real_end_of_description(period: str, wrap: bool) -> N
         assert finding.details["issue_type"] == "missing_terminal_punctuation"
         assert finding.details["line_preview"].endswith("calibration" if wrap else "groups")
     assert last.bbox.x1 == 250
+
+
+@pytest.mark.parametrize("period", ["", "."])
+def test_sentence_case_is_independent_of_missing_terminal_period(period: str) -> None:
+    doc = _document(
+        "Figure 2.1 Measurements Taken During Independent Trials",
+        "Across Multiple Sample Groups" + period,
+    )
+    findings = check_pdf_captions(doc)
+    issues = [f.details["issue_type"] for f in findings]
+    assert issues.count("possible_sentence_case_issue") == 1
+    assert issues.count("missing_terminal_punctuation") == int(not period)
+    if not period:
+        assert findings[0].details["bbox"] == format_bbox_detail(
+            doc.pages[0].text_blocks[0].lines[-1].bbox
+        )
+
+
+def test_ordinary_unpunctuated_description_keeps_only_punctuation_warning() -> None:
+    doc = _document("Figure 2.1 Measurements taken during independent sample trials")
+    finding, = check_pdf_captions(doc)
+    assert finding.details["issue_type"] == "missing_terminal_punctuation"
