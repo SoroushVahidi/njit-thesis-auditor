@@ -553,6 +553,75 @@ def _figure_label_weight(
     return findings
 
 
+class _InlineTableTitle(CaptionLine):
+    """A complete bold title ending before regular prose on the same row."""
+
+
+def _inline_table_titles(
+    document: PdfDocument, contexts: list[TocPageContext], known: list[CaptionLine],
+) -> list[CaptionLine]:
+    """Corroborate a style-delimited table title against its list entry."""
+    from njit_auditor.rules.pdf_toc_alignment import extract_toc_logical_entry_lines
+
+    listed = [
+        "".join(entry.cleaned_text.removeprefix("Table ").split())
+        for context in contexts if context.page_type == "list_of_tables"
+        for entry in extract_toc_logical_entry_lines(context)
+    ]
+    if not listed:
+        return []
+    front = {context.page.page_number for context in contexts}
+    occupied = {
+        (c.page_number, c.bbox.x0, c.bbox.y0) for c in known if c.bbox is not None
+    }
+    titles: list[CaptionLine] = []
+    for page in document.pages:
+        if page.page_number in front or _page_context(page) != "body":
+            continue
+        for line in _collect_page_lines(page):
+            if not line.spans or not line.spans[0].bold:
+                continue
+            if (page.page_number, line.bbox.x0, line.bbox.y0) in occupied:
+                continue
+            source = normalize_caption_text(line.text_with_separators or line.text)
+            if not source.startswith("Table "):
+                continue
+            match = CAPTION_START_RE.match(source) or _APPENDIX_CAPTION.match(source)
+            if not match or _has_mixed_number_segment(match["number"]):
+                continue
+            # A period in an abbreviation or a regular sentence does not
+            # establish a title boundary. It must end the entire bold run.
+            split = next((i for i, span in enumerate(line.spans) if not span.bold), None)
+            if split is None:
+                continue
+            last = line.spans[split - 1]
+            following = line.spans[split]
+            if (
+                not last.text.rstrip().endswith(".")
+                or not following.font or following.extracted_bold
+            ):
+                continue
+            # Whitespace-only runs may be absent from the span list.
+            bold = "".join("".join(span.text.split()) for span in line.spans[:split])
+            raw = next((
+                source[:stop.end()] for stop in re.finditer(r"\.(?= [A-Z])", source)
+                if "".join(source[:stop.end()].split()) == bold
+            ), "")
+            if not raw:
+                continue
+            body = raw[match.start("body"):]
+            if len(body) < MIN_CAPTION_BODY_LEN or not body[0].isupper():
+                continue
+            if re.search(r"\b(?:[A-Za-z]|[Ee]tc|[Vv]s|[Ee]d)\.$", body):
+                continue
+            key = match["number"] + "".join(body.split())
+            if not any(entry.startswith(key) for entry in listed):
+                continue
+            box = line.bbox.model_copy(update={"x1": last.bbox.x1})
+            titles.append(_InlineTableTitle(page.page_number, raw, "table", body, "body", box))
+    return titles
+
+
 def check_pdf_captions(pdf_document: PdfDocument) -> list[AuditFinding]:
     """Emit conservative P017 caption punctuation, capitalization and spacing warnings."""
 
@@ -569,11 +638,18 @@ def check_pdf_captions(pdf_document: PdfDocument) -> list[AuditFinding]:
         locate_page_caption_end,
     )
     from njit_auditor.rules.pdf_caption_spacing import check_page_caption_spacing
+    from njit_auditor.rules.pdf_toc_alignment import (
+        detect_toc_like_pages,
+        extract_toc_logical_entry_lines,
+    )
 
+    contexts = detect_toc_like_pages(pdf_document)
     pages = {page.page_number: page for page in pdf_document.pages}
     quoted_list_rows: set[tuple[int, float, float]] | None = None
     page_captions = detect_caption_lines(pdf_document, recover_styled_labels=True)
-    for caption in detect_logical_caption_lines(pdf_document, page_captions=page_captions):
+    captions = detect_logical_caption_lines(pdf_document, page_captions=page_captions)
+    captions.extend(_inline_table_titles(pdf_document, contexts, captions))
+    for caption in captions:
         if caption.context in {"toc", "references"}:
             continue
 
@@ -599,7 +675,9 @@ def check_pdf_captions(pdf_document: PdfDocument) -> list[AuditFinding]:
         terminal_text = caption.caption_body
         end_lines: tuple[PdfTextLine, ...] = ()
         end_is_resolved = True
-        if caption.context == "body" and not isinstance(caption, LogicalCaption):
+        if caption.context == "body" and not isinstance(
+            caption, (LogicalCaption, _InlineTableTitle)
+        ):
             end = locate_page_caption_end(pages[caption.page_number], caption)
             if end is not None:
                 last_line = end.lines[-1]
@@ -745,12 +823,7 @@ def check_pdf_captions(pdf_document: PdfDocument) -> list[AuditFinding]:
         findings.append(finding)
 
     from njit_auditor.pdf_table_continuations import recognize_table_continuations
-    from njit_auditor.rules.pdf_toc_alignment import (
-        detect_toc_like_pages,
-        extract_toc_logical_entry_lines,
-    )
 
-    contexts = detect_toc_like_pages(pdf_document)
     findings.extend(_figure_label_weight(pdf_document, contexts))
     tables = recognize_table_continuations(pdf_document)
     list_rows = [
