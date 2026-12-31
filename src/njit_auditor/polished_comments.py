@@ -338,6 +338,9 @@ _ISSUE_TEMPLATES: dict[tuple[str, str], str] = {
         "to use the same double-spaced line pitch as the surrounding prose. "
         "Multi-line titles must be single-spaced within the title."
     ),
+    ("P023", "extra_space_before_run_in_paragraph"): (
+        "The highlighted paragraph on page {page} has extra space before its bold opening."
+    ),
     ("P023", "blank_line_above_level_three_heading"): (
         "The level-three heading on page {page} appears to have a blank line above it."
     ),

@@ -262,17 +262,24 @@ def _line_in_bands(line: PdfTextLine, bands: list[tuple[float, float]]) -> bool:
     return any(y0 <= center_y <= y1 for y0, y1 in bands)
 
 
-def _group_into_rows(lines: list[PdfTextLine]) -> list[list[PdfTextLine]]:
-    """Group lines sharing a top-of-bbox into one visual row.
+def _group_into_rows(
+    lines: list[PdfTextLine], *, by_baseline: bool = False,
+) -> list[list[PdfTextLine]]:
+    """Group lines sharing a top-of-bbox or measured baseline into one visual row.
 
     Handles PDFs whose text extraction splits one visual line (e.g. a figure
     label and its caption text, separated by a wide LaTeX-inserted gap) into
     multiple line objects at the same y-position.
     """
-    ordered = sorted(lines, key=lambda ln: (ln.bbox.y0, ln.bbox.x0))
+    def position(line: PdfTextLine) -> float:
+        if by_baseline and line.baseline_y is not None:
+            return line.baseline_y
+        return line.bbox.y0
+
+    ordered = sorted(lines, key=lambda ln: (position(ln), ln.bbox.x0))
     rows: list[list[PdfTextLine]] = []
     for line in ordered:
-        if rows and abs(line.bbox.y0 - rows[-1][0].bbox.y0) <= _ROW_Y_TOLERANCE_PT:
+        if rows and abs(position(line) - position(rows[-1][0])) <= _ROW_Y_TOLERANCE_PT:
             rows[-1].append(line)
         else:
             rows.append([line])
@@ -440,10 +447,95 @@ def _wrapped_bullets(
     return findings
 
 
+def _run_in_paragraph_gaps(
+    page: PdfPage, lines: list[PdfTextLine], excluded: set[int],
+) -> list[AuditFinding]:
+    """Compare space before a run-in paragraph to the pitch on each side."""
+    findings = []
+    rows = _group_into_rows(lines, by_baseline=True)
+    for index in range(2, len(rows) - 1):
+        above, previous, row, below = rows[index - 2:index + 2]
+        if len(row) < 2 or any(len(r) != 1 for r in (above, previous, below)):
+            continue
+        upper, end, lower = above[0], previous[0], below[0]
+        *lead, tail = sorted(row, key=lambda line: line.bbox.x0)
+        first = lead[0]
+        label = " ".join(line.text.strip() for line in lead)
+        if (
+            not label[:1].isupper() or CAPTION_PREFIX_RE.match(label)
+            or FIGURE_LABEL_ANCHOR_RE.match(label)
+            or re.fullmatch(r"Table\s+\d+(?:\.\d+)*", label, re.I)
+        ):
+            continue
+        if not all(line.spans and all(s.bold for s in line.spans) for line in lead):
+            continue
+        if any(id(line) in excluded for line in (upper, end, *row, lower)):
+            continue
+        if not end.text.rstrip().endswith((".", "!", "?")):
+            continue
+        if not (_is_body_text_line(upper, page.height) and _is_body_text_line(lower, page.height)):
+            continue
+        if len(tail.text.strip()) < MIN_LINE_TEXT_LEN or BULLET_PREFIX_RE.match(tail.text):
+            continue
+        if any(not line.spans or line.spans[0].bold for line in (upper, end, tail, lower)):
+            continue
+        size = first.spans[0].size
+        baseline = first.baseline_y
+        if (
+            not size or size <= 0 or baseline is None or upper.baseline_y is None
+            or end.baseline_y is None or lower.baseline_y is None
+            or any(line.spans[0].size != size for line in (upper, end, *row, lower))
+        ):
+            continue
+        # A separated heading, list marker or second column is not a lead-in.
+        if any(line.baseline_y is None or abs(line.baseline_y - baseline) > _ROW_Y_TOLERANCE_PT
+               for line in row):
+            continue
+        if any(not 0 <= b.bbox.x0 - a.bbox.x1 <= 2 * size for a, b in pairwise([*lead, tail])):
+            continue
+        if any(abs(line.bbox.x0 - first.bbox.x0) > _ROW_Y_TOLERANCE_PT
+               for line in (upper, end, lower)):
+            continue
+        if abs(upper.bbox.x1 - tail.bbox.x1) > _ROW_Y_TOLERANCE_PT:
+            continue
+        pitch = end.baseline_y - upper.baseline_y
+        if (
+            abs(pitch - 2 * size) > _ROW_Y_TOLERANCE_PT
+            or abs(lower.baseline_y - baseline - pitch) > _ROW_Y_TOLERANCE_PT
+        ):
+            continue
+        gap = baseline - end.baseline_y
+        # Require room for at least one additional text height. Keep the
+        # ordinary body-spacing exclusion for disconnected paragraph groups.
+        if not pitch + size <= gap <= PARAGRAPH_BREAK_RATIO * size:
+            continue
+        if any(box.y0 < first.bbox.y0 and box.y1 > end.bbox.y1 for box in (
+            *page.horizontal_rules, *(g.bbox for g in page.graphic_blocks),
+            *(g.bbox for g in page.vector_graphics),
+        )):
+            continue
+        box = first.bbox.model_copy(update={"x1": lead[-1].bbox.x1})
+        findings.append(AuditFinding(
+            rule_id="P023", page=page.page_number, severity=Severity.WARNING,
+            message="There appears to be extra space before this run-in paragraph.",
+            details={
+                "issue_type": "extra_space_before_run_in_paragraph",
+                "bbox": format_bbox_detail(box),
+                "body_pitch_pt": f"{pitch:.1f}",
+                "preceding_baseline_gap_pt": f"{gap:.1f}",
+                "suggested_fix": (
+                    "Remove the extra space before this paragraph. Keep the surrounding "
+                    "body text double-spaced."
+                ),
+            },
+        ))
+    return findings
+
+
 def check_pdf_body_spacing(pdf_doc: PdfDocument) -> list[AuditFinding]:
     """Emit P023 warnings when body text appears not to be double-spaced.
 
-    Check hanging bullet wraps independently of ordinary text.
+    Check hanging bullet wraps and extra space before run-in paragraphs independently.
     One prose finding per affected page. Requires strong evidence: ≥ 8 suspicious gaps,
     ≥ 60% of measured pairs suspicious, AND median ratio < 1.55. No body text
     is included in the finding message or details.
@@ -491,13 +583,19 @@ def check_pdf_body_spacing(pdf_doc: PdfDocument) -> list[AuditFinding]:
         )
         figure_bands = _figure_caption_band_ranges(all_lines, page_font_size)
         bullet_bands = _bullet_block_band_ranges(all_lines, page_font_size)
-        if bullet_bands:
+        if bullet_bands or body_start is not None:
             excluded = {
                 id(line) for line in all_lines
                 if line_in_table(line, regions) or _line_in_bands(line, table_bands)
                 or _line_in_bands(line, figure_bands)
             }
-            findings.extend(_wrapped_bullets(page, all_lines, excluded))
+            if bullet_bands:
+                findings.extend(_wrapped_bullets(page, all_lines, excluded))
+            if body_start is not None:
+                excluded.update(
+                    id(line) for line in all_lines if _line_in_bands(line, bullet_bands)
+                )
+                findings.extend(_run_in_paragraph_gaps(page, all_lines, excluded))
 
         body_lines = [
             line

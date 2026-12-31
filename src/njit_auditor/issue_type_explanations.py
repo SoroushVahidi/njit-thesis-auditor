@@ -57,6 +57,7 @@ _ISSUE_TYPE_LABELS: dict[str, str] = {
     # Page number sequence (P019)
     "page_number_sequence_error": "Page number sequence error",
     # Spacing
+    "extra_space_before_run_in_paragraph": "Extra space before a run-in paragraph",
     "bullet_item_not_single_spaced": "Wide spacing inside a bullet item",
     "possible_body_text_not_double_spaced": "Body text not double-spaced",
     "excessive_line_gap": "Excessive line gap",
@@ -392,6 +393,10 @@ _RULE_ISSUE_EXPLANATIONS: dict[tuple[str, str], str] = {
         "double-spaced prose line pitch. Multi-line titles should be single-spaced "
         "within the title. Change the heading's line spacing; leave the spacing "
         "between the heading and body paragraph alone."
+    ),
+    ("P023", "extra_space_before_run_in_paragraph"): (
+        "The regular text beside the bold opening continues on the same line. The gap above "
+        "this paragraph exceeds the double spacing on both sides."
     ),
     ("P023", "blank_line_above_level_three_heading"): (
         "Nearby prose lines indicate that there is room for an extra blank line above "
