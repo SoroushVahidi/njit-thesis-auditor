@@ -36,6 +36,9 @@ whole lines between entries. Double-like internal gaps require reliable fonts.
 Ambiguous boundaries, page-crossing gaps and intermediate pitches abstain.
 Existing indentation and irregularity thresholds remain unchanged.
 
+Numbered entries on one page with matching citation text and the same
+explicit DOI are flagged for comparison. This does not validate the DOI.
+
 P064 does NOT check:
   - Citation style compliance (APA, IEEE, ACM, MLA, Chicago) — advisor-dependent.
   - Correctness of author names, journal titles, DOIs, or URLs.
@@ -834,7 +837,9 @@ def _right_aligned_labels(labels: list[PdfTextLine]) -> bool:
     )
 
 
-def _anchored_entries(rows: list[PdfTextLine]) -> tuple[list[list[PdfTextLine]], str]:
+def _anchored_entries(
+    rows: list[PdfTextLine], *, label_pattern: re.Pattern[str] = _NUMBERED_ENTRY_RE,
+) -> tuple[list[list[PdfTextLine]], str]:
     """Recognize sequential labels or repeated hanging indents, never by gap.
 
     Page-leading unanchored text may continue an entry from the previous page;
@@ -843,7 +848,7 @@ def _anchored_entries(rows: list[PdfTextLine]) -> tuple[list[list[PdfTextLine]],
     markers = [
         (i, match)
         for i, row in enumerate(rows)
-        if (match := _NUMBERED_ENTRY_RE.match(row.text)) is not None
+        if (match := label_pattern.match(row.text)) is not None
     ]
     starts: list[int]
     if markers:
@@ -1222,6 +1227,74 @@ def _check_reference_alignment(
     )
 
 
+# Some PDFs place the opening word directly against a bracketed label.
+# Anchor these labels before a wrapped DOI like "451. URL ..." can be
+# mistaken for an entry number. Leave date and spacing parsing unchanged.
+_DUPLICATE_LABEL = re.compile(r"^\s*(?:\[([0-9]+)\]|\(([0-9]+)\)|([0-9]+)\.(?=\s))\s*(?=\S)")
+_DOI_FIELD = re.compile(r"\bdoi\s*:", re.IGNORECASE)
+
+
+def _citation_key(text: str) -> tuple[str, str] | None:
+    """Compare explicit fields locally. Never emit the key in a finding."""
+    parts = _DOI_FIELD.split(text)
+    if len(parts) != 2:
+        return None
+    body, field = parts
+    if not any(c.isalpha() for c in body):
+        return None
+    # A wrapped DOI may be followed by a separately labeled URL that uses
+    # different escaping. Match the DOI itself, never just a URL or its prefix.
+    field = re.split(r"\.\s*URL\s*https?://", field, maxsplit=1, flags=re.IGNORECASE)[0]
+    identifier = "".join(field.split()).removesuffix(".")
+    if not re.fullmatch(r"10\.[0-9]{4,9}/[-._;()/:A-Za-z0-9]+", identifier):
+        return None
+    return " ".join(body.split()), identifier
+
+
+def _duplicate_references(page: PdfPage, rows: list[PdfTextLine]) -> list[AuditFinding]:
+    """Ask for comparison only in an unbroken, consistently numbered list."""
+    if not any(_DOI_FIELD.search(row.text) for row in rows):
+        return []
+    entries, mode = _anchored_entries(rows, label_pattern=_DUPLICATE_LABEL)
+    if mode != "sequential_numeric_labels":
+        return []
+    seen: dict[tuple[str, str], int] = {}
+    findings: list[AuditFinding] = []
+    label_style: int | None = None
+    for entry in entries:
+        text = " ".join(row.text for row in entry)
+        marker = _DUPLICATE_LABEL.match(text)
+        if marker is None or marker.lastindex is None:
+            return []
+        if label_style is not None and label_style != marker.lastindex:
+            return []
+        label_style = marker.lastindex
+        number = int(marker[label_style])
+        key = _citation_key(text[marker.end():])
+        if key is None:
+            continue
+        first = seen.setdefault(key, number)
+        if first == number:
+            continue
+        bbox = format_bbox_detail((
+            min(row.bbox.x0 for row in entry), min(row.bbox.y0 for row in entry),
+            max(row.bbox.x1 for row in entry), max(row.bbox.y1 for row in entry),
+        ))
+        findings.append(AuditFinding(
+            rule_id=_RULE_ID, severity=Severity.WARNING, page=page.page_number,
+            message=f"References {first} and {number} have matching citation text and DOI.",
+            details={
+                "issue_type": "references_possible_duplicate_entry",
+                "bbox": bbox,
+                "suggested_fix": (
+                    f"Compare references {first} and {number}. If you confirm a duplicate, "
+                    "keep one entry and update the in-text citations."
+                ),
+            },
+        ))
+    return findings
+
+
 def _check_reference_dates_and_alignment(
     document: PdfDocument, section: list[PdfPage], heading_page: int, body_start: int | None
 ) -> list[AuditFinding]:
@@ -1265,6 +1338,7 @@ def _check_reference_dates_and_alignment(
         else:
             pending = []
             dated_entries.extend([(page, row) for row in entry] for entry in entries)
+        findings.extend(_duplicate_references(page, rows))
         if body_margin is not None:
             alignment = _check_reference_alignment(page, entries, body_margin)
             if alignment is not None:
@@ -1312,6 +1386,7 @@ def check_pdf_references_citations_structural(
     preserve independently established D/E compliance findings.
       F. references_publication_date_repeated — duplicated ACM-style publication year.
       G. references_justification_differs_from_body — clear layout mismatch.
+      H. references_possible_duplicate_entry — matching numbered citations and DOI.
 
     Privacy: no reference entry text, author names, or citation content in findings.
     """

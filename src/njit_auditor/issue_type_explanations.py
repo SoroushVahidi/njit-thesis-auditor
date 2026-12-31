@@ -142,6 +142,7 @@ _ISSUE_TYPE_LABELS: dict[str, str] = {
     "references_section_heading_not_detected": "References section heading not detected",
     "references_entry_indentation_inconsistent": "References entry indentation inconsistent",
     "references_entry_spacing_inconsistent": "References entry spacing inconsistent",
+    "references_possible_duplicate_entry": "Possible duplicate reference",
     "references_heading_gap_missing": "Spacing after the references heading",
     "references_entry_not_single_spaced": "Reference entries not single-spaced",
     "references_inter_entry_spacing_too_tight": "Reference inter-entry spacing too tight",
@@ -1008,6 +1009,10 @@ _RULE_ISSUE_EXPLANATIONS: dict[tuple[str, str], str] = {
     ),
     ("P064", "references_entry_spacing_inconsistent"): (
         "This means spacing between reference entries appears inconsistent."
+    ),
+    ("P064", "references_possible_duplicate_entry"): (
+        "Two numbers identify entries with the same citation text and DOI. "
+        "Check whether both refer to the same work."
     ),
     ("P064", "references_heading_gap_missing"): (
         "The gap after the heading is smaller than the gaps between references."

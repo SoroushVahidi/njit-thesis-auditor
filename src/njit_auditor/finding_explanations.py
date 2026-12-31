@@ -949,6 +949,10 @@ _EXPLANATION_TEMPLATES: dict[tuple[str, str], str] = {
         "Spacing between reference entries on this page appears inconsistent. "
         "Use uniform spacing between all reference entries."
     ),
+    ("P064", "references_possible_duplicate_entry"): (
+        "The highlighted entry matches an earlier reference on this page. "
+        "Confirm that they cite the same work before merging them."
+    ),
     ("P064", "references_heading_gap_missing"): (
         "Leave a blank line after REFERENCES before the first entry."
     ),

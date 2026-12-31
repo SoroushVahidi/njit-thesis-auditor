@@ -804,6 +804,9 @@ _ISSUE_TEMPLATES: dict[tuple[str, str], str] = {
         "appears inconsistent. Use uniform spacing between all reference "
         "entries throughout the section."
     ),
+    ("P064", "references_possible_duplicate_entry"): (
+        "Two numbered references on page {page} have matching citation text and DOI."
+    ),
     ("P064", "references_heading_gap_missing"): (
         "The gap after REFERENCES on page {page} matches one line within an entry."
     ),
