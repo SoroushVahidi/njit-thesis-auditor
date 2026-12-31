@@ -102,11 +102,14 @@ def test_ester_sample_a_problem_finding_baseline() -> None:
     suppressed by the focused R011 Ester-regression reconciliation. See
     docs/status/p011_r011_ester_9_2pt_boundary_resolution_20260831.md.
 
-    P015 is 1 under the 2026-09 R015 paragraph-boundary follow-up: a later
+    P015 had one finding under the 2026-09 R015 paragraph-boundary follow-up: a later
     bold run-in paragraph start is now eligible for missing-indent reporting
     instead of being heading-exempt. This mirrors Ester's Youra page-101
     correction: report the true paragraph-start line, not the following
     continuation line.
+
+    The detached level-three heading check also identifies three indented
+    openings on two pages. The two openings on the same page share a card.
 
     P011 dropped from 9 to 1 after the 2026-10-06 outdented reference-label
     exemption: pages 91-98 were "[n]" label columns hanging left of the 1.5 in
@@ -142,7 +145,18 @@ def test_ester_sample_a_problem_finding_baseline() -> None:
     assert by_rule["P028"] == 0
     assert by_rule["P044"] == 0
     assert by_rule["P027"] == 0
-    assert by_rule["P015"] == 1
+    assert Counter((f.page, f.issue_type) for f in problem if f.rule_id == "P015") == {
+        (28, "unexpected_opening_indent"): 1,
+        (29, "unexpected_opening_indent"): 1,
+        (41, "missing_later_indent"): 1,
+    }
+    openings = [
+        f for f in findings
+        if f.rule_id == "P015" and f.details["issue_type"] == "unexpected_opening_indent"
+    ]
+    assert Counter(
+        f.page for f in openings for _ in f.details["highlight_bboxes"].split(" | ")
+    ) == {28: 1, 29: 2}
     assert by_rule["P051"] == 0
 
 
