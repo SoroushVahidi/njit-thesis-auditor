@@ -3,7 +3,8 @@
 Partial heuristic PDF coverage for Q027:
   - Q027: are publications/presentations listed from most recent to oldest?
 
-Biographical Sketch page only. Does not read or quote publication titles, venue names,
+Biographical Sketch and a separately labeled presentation list on its immediate
+continuation. Does not quote publication titles, venue names,
 author names, DOI strings, URL strings, or any biographical prose. Findings contain
 only structural metadata and year integers explicitly allowed by the P067 scope doc.
 """
@@ -11,7 +12,10 @@ only structural metadata and year integers explicitly allowed by the P067 scope 
 from __future__ import annotations
 
 import re
+from itertools import pairwise
+from statistics import median
 
+import njit_auditor.rules.pdf_biosketch_publication_layout as layout
 from njit_auditor.models import AuditFinding, Severity
 from njit_auditor.pdf_models import BBox, PdfDocument, PdfPage, PdfTextLine, format_bbox_detail
 from njit_auditor.rules.pdf_biosketch_degree_ordering import (
@@ -165,6 +169,121 @@ def _has_suspected_multi_column_layout(blocks: list[list[PdfTextLine]]) -> bool:
     return max(first_line_x0s) - min(first_line_x0s) > _MULTI_COLUMN_X_SPREAD_PT
 
 
+def _inversions(years: list[int]) -> list[int]:
+    if len(years) < _MIN_COMPARABLE_ENTRIES:
+        return []
+    return [
+        i for i, (earlier, later) in enumerate(pairwise(years))
+        if later > earlier + _INVERSION_TOLERANCE_YEARS
+    ]
+
+
+def _presentation_entries(
+    page: PdfPage, heading: PdfTextLine,
+) -> list[list[PdfTextLine]]:
+    """Require independent extraction blocks corroborated by blank lines."""
+    entries = []
+    pitches: list[float] = []
+    for block in sorted(page.text_blocks, key=lambda b: b.bbox.y0):
+        lines = sorted(
+            (line for line in block.lines if line.text.strip() and line.bbox.y0 > heading.bbox.y1),
+            key=lambda line: line.bbox.y0,
+        )
+        if not lines:
+            continue
+        first = lines[0]
+        if first.bbox.y0 >= page.height - layout._FOOTER_ZONE_PT and layout._PAGE_NUM_RE.match(
+            first.text
+        ):
+            continue
+        if _is_stop_heading(first.text) or first.text.rstrip().endswith(":"):
+            break
+        if (
+            len(lines) < 2 or not _is_usable_line(first)
+            or not any(char in first.text for char in ",;")
+            or any(abs(line.bbox.x0 - heading.bbox.x0) > layout._FLUSH_TOLERANCE_PT
+                   for line in lines)
+            or any(_DOI_OR_URL_RE.search(line.text) for line in lines)
+            or _representative_year(lines) is None
+        ):
+            return []
+        for upper, lower in pairwise(lines):
+            pitch = lower.bbox.y0 - upper.bbox.y0
+            size = max((span.size or 0 for span in upper.spans), default=0)
+            if not 0 < pitch <= layout.WITHIN_ENTRY_MAX_PITCH_RATIO * size:
+                return []
+            pitches.append(pitch)
+        entries.append(lines)
+    if not pitches:
+        return []
+    blank = layout.BLANK_LINE_MIN_PITCH_RATIO * median(pitches)
+    if any(right[0].bbox.y0 - left[-1].bbox.y0 < blank for left, right in pairwise(entries)):
+        return []
+    return entries
+
+
+def _continued_presentations(
+    first: PdfPage, heading_bottom_y: float, page: PdfPage,
+) -> list[AuditFinding]:
+    """Keep the new presentation sequence separate from preceding publications."""
+    if (
+        (page.original_page_number or page.page_number)
+        != (first.original_page_number or first.page_number) + 1
+        or page.page_rotation or page.is_visually_landscape
+    ):
+        return []
+    labels = [
+        key for row in layout._rows_for_page(first)
+        if row.y0 > heading_bottom_y
+        and (key := layout._letters_key(row.text)) in layout._PUBLICATION_HEADING_KEYS
+    ]
+    if (
+        len(labels) != 2 or labels[1] != "PUBLICATIONS"
+        or labels[0] not in {"PUBLICATIONSANDPRESENTATIONS", "PRESENTATIONSANDPUBLICATIONS"}
+    ):
+        return []
+    headings = [
+        line for line in _sorted_lines(page)
+        if line.spans and all(span.bold for span in line.spans) and not _YEAR_RE.search(line.text)
+        and not layout._PAGE_NUM_RE.match(line.text)
+    ]
+    if len(headings) != 1 or headings[0].text.strip().rstrip(":").upper() != "PRESENTATIONS":
+        return []
+    heading = headings[0]
+    entries = _presentation_entries(page, heading)
+    years = [year for entry in entries if (year := _representative_year(entry)) is not None]
+    inversions = _inversions(years)
+    if not inversions:
+        return []
+    index = inversions[0]
+    boxes = [format_bbox_detail(heading.bbox)]
+    for entry in entries[index:index + 2]:
+        box = BBox(
+            x0=min(line.bbox.x0 for line in entry), y0=entry[0].bbox.y0,
+            x1=max(line.bbox.x1 for line in entry), y1=entry[-1].bbox.y1,
+        )
+        boxes.append(format_bbox_detail(box))
+    return [AuditFinding(
+        rule_id="P067", severity=Severity.WARNING, page=page.page_number,
+        message="List the presentations in the Biographical Sketch from most recent to oldest.",
+        details={
+            "issue_type": "biosketch_publication_order_suspicious",
+            "entry_candidate_count": str(len(entries)),
+            "comparable_entry_count": str(len(years)),
+            "first_entry_year": str(years[0]),
+            "last_entry_year": str(years[-1]),
+            "inversion_count": str(len(inversions)),
+            "first_inversion_index": str(index),
+            "expected_order": "descending",
+            "confidence": "high" if len(years) >= 4 else "medium",
+            "triage_tier": "medium",
+            "source_q_rule_ids": "Q027",
+            "bbox": boxes[0],
+            "highlight_bboxes": " | ".join(boxes),
+        },
+    )]
+
+
 def check_pdf_biosketch_publication_ordering(
     pdf_document: PdfDocument,
 ) -> list[AuditFinding]:
@@ -174,6 +293,16 @@ def check_pdf_biosketch_publication_ordering(
         return []
 
     page, heading_bottom_y = result
+    findings = _initial_page_order(page, heading_bottom_y)
+    following = next(
+        (p for p in pdf_document.pages if p.page_number == page.page_number + 1), None,
+    )
+    if following is not None:
+        findings.extend(_continued_presentations(page, heading_bottom_y, following))
+    return findings
+
+
+def _initial_page_order(page: PdfPage, heading_bottom_y: float) -> list[AuditFinding]:
     if not page.text_blocks:
         return []
 
@@ -233,19 +362,11 @@ def _check_blocks(
             comparable_years.append(year)
             comparable_blocks.append(block)
 
-    if len(comparable_years) < _MIN_COMPARABLE_ENTRIES:
+    inversions = _inversions(comparable_years)
+    if not inversions:
         return []
-
-    inversion_count = 0
-    first_inversion_index = -1
-    for idx in range(len(comparable_years) - 1):
-        if comparable_years[idx + 1] > comparable_years[idx] + _INVERSION_TOLERANCE_YEARS:
-            inversion_count += 1
-            if first_inversion_index < 0:
-                first_inversion_index = idx
-
-    if inversion_count == 0:
-        return []
+    inversion_count = len(inversions)
+    first_inversion_index = inversions[0]
 
     location = {}
     if locate:
