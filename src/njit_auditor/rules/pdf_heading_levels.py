@@ -30,6 +30,7 @@ from njit_auditor.pdf_models import BBox, PdfDocument, PdfPage, PdfTextLine, for
 from njit_auditor.rules.pdf_headings import (
     BOLD_FONT_HINT_RE,
     EXPECTED_HEADINGS,
+    find_body_start_page,
     normalize_heading_text,
 )
 from njit_auditor.rules.pdf_page_numbers import PAGE_NUM_RE
@@ -868,6 +869,67 @@ def _level_four_run_in_layout(pdf_doc: PdfDocument, page: PdfPage) -> list[Audit
     return results
 
 
+def _listed_sections(pdf_doc: PdfDocument) -> dict[int, set[str]]:
+    """Match a complete contents entry and its folio to a body page."""
+    from njit_auditor.rules.pdf_toc_alignment import detect_toc_like_pages, extract_toc_entry_lines
+
+    start = find_body_start_page(pdf_doc)
+    if start is None:
+        return {}
+    titles: dict[int, set[str]] = {}
+    for context in detect_toc_like_pages(pdf_doc):
+        if context.page_type != "table_of_contents" or context.page.page_number >= start:
+            continue
+        for entry in extract_toc_entry_lines(context):
+            folio = entry.page_number_token
+            if not folio or not re.fullmatch(r"[1-9]\d{0,3}", folio):
+                continue
+            text = "".join(entry.cleaned_text.split()).removesuffix(folio).rstrip(".")
+            if ":" in text:
+                titles.setdefault(start + int(folio) - 1, set()).add(text.casefold())
+    return titles
+
+
+def _subtitle_initial(
+    page: PdfPage, line: PdfTextLine, listed: set[str], proper_nouns: frozenset[str],
+) -> AuditFinding | None:
+    """Only the first word of a confirmed colon subtitle starts a new case run."""
+    match = _L3_RE.fullmatch(line.text)
+    if (
+        not match or line.text.count(":") != 1 or not _is_qualified_heading(match[2])
+        or "".join(line.text.split()).casefold() not in listed
+        or not all(span.bold for span in line.spans if span.text.strip())
+    ):
+        return None
+    title, subtitle = match[2].split(":")
+    words = subtitle.split()
+    if not title[-1:].isalpha() or not subtitle.startswith(" ") or len(words) < 2:
+        return None
+    word = words[0]
+    if not re.fullmatch(r"[a-z]+", word) or word in proper_nouns or is_minor_word(word):
+        return None
+    # Reuse only the separator diagnostic. The remaining words of a Level 3
+    # heading follow sentence case, not title case.
+    if not any(
+        issue["reason"] == "word_after_separator_requires_capital" and issue["word"] == word
+        for issue in check_njit_title_case_phrase(match[2], protected_words=proper_nouns)
+    ):
+        return None
+    targets = [
+        span for prev, span in zip(line.spans, line.spans[1:])
+        if prev.text.rstrip().endswith(":") and span.text.strip() == word
+    ]
+    if len(targets) != 1:
+        return None
+    return _finding(
+        page.page_number, issue_type="level3_subtitle_initial_lowercase",
+        inferred_level="3", heading_pattern=match[1],
+        message="The subtitle after the colon starts with a lowercase letter.",
+        expected_or_reason="Capitalize the first word after the colon in this Level 3 heading.",
+        line_preview="", confidence="medium", source_q_rule_id="Q051", bbox=targets[0].bbox,
+    )
+
+
 def check_pdf_heading_level_styles(pdf_doc: PdfDocument) -> list[AuditFinding]:
     """Emit P027 warnings for numbered headings that violate expected level-specific style.
 
@@ -876,6 +938,7 @@ def check_pdf_heading_level_styles(pdf_doc: PdfDocument) -> list[AuditFinding]:
     """
     findings: list[AuditFinding] = []
     proper_nouns = _document_proper_nouns(pdf_doc)
+    listed = _listed_sections(pdf_doc)
     for page in pdf_doc.pages:
         if _page_has_any_heading(page, _SKIP_HEADINGS):
             continue
@@ -883,6 +946,11 @@ def check_pdf_heading_level_styles(pdf_doc: PdfDocument) -> list[AuditFinding]:
             continue
         findings.extend(_level_four_run_in_layout(pdf_doc, page))
         merged = _split_number_headings(page)
+        if page.page_number in listed:
+            for line in _split_number_headings(page, require_unique_title=True).values():
+                issue = _subtitle_initial(page, line, listed[page.page_number], proper_nouns)
+                if issue is not None:
+                    findings.append(issue)
         for block in page.text_blocks:
             lines = [merged.get(id(line), line) for line in block.lines]
             for index in range(len(lines)):
