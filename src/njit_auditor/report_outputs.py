@@ -94,6 +94,7 @@ _MULTI_ITEM_DETAIL_LIMITS: dict[str, tuple[int, int]] = {
     # ~20-30 chars, so (1200, 40) comfortably covers realistic pages while
     # still bounding total exported size against a malformed/adversarial PDF.
     "highlight_bboxes": (1200, 40),
+    "continuation_page_bboxes": (1400, 40),
     "margin_boundary_bboxes": (1200, 40),
     "overflow_display_bboxes": (1200, 40),
     "overflow_segment_bboxes": (1200, 40),

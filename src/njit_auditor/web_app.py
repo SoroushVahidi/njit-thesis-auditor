@@ -3308,6 +3308,16 @@ def _highlight_boxes_by_page(
                 boxes = [HighlightBox.from_tuple(bbox)]
         for box in boxes:
             boxes_by_page.setdefault(page, []).append(box)
+        if rule_id == "P087" and issue_type == "toc_generic_title_repeated":
+            for item in details.get("continuation_page_bboxes", "").split("|"):
+                page_text, _, coords = item.partition(":")
+                target_page = _coerce_page_number(page_text)
+                if target_page is None or target_page <= page:
+                    continue
+                for target in parse_highlight_bboxes_from_details({"bbox": coords}):
+                    boxes_by_page.setdefault(target_page, []).append(
+                        HighlightBox.from_tuple(target)
+                    )
         if rule_id == "P062" and issue_type == P062_ISSUE:
             preceding_page = _coerce_page_number(details.get("preceding_entry_page"))
             following_page = _coerce_page_number(details.get("following_entry_page"))

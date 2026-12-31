@@ -205,8 +205,15 @@ def _repeated_generic_findings(
         if len(set(section_numbers)) < 2 and len(pages) < 2:
             continue
 
-        boxes = [entry.line.bbox for _, _, entry, _ in occurrences]
         first_page, first_index, first_entry, _ = occurrences[0]
+        # The card and its location use first-page coordinates only. Keep the
+        # physical page with each later box, including multiple rows per page.
+        boxes = [entry.line.bbox for page, _, entry, _ in occurrences if page == first_page]
+        continuations = [
+            f"{page}:{format_bbox_detail(entry.line.bbox)}"
+            for page, _, entry, _ in occurrences
+            if page != first_page
+        ]
         display = _display_title(core)
         number_list = ", ".join(section_numbers) if section_numbers else "multiple sections"
         findings.append(
@@ -233,6 +240,10 @@ def _repeated_generic_findings(
                     "bbox": format_bbox_detail(first_entry.line.bbox),
                     "highlight_bboxes": " | ".join(format_bbox_detail(b) for b in boxes),
                     "union_bbox": format_bbox_detail(_union_bbox(boxes)),
+                    **(
+                        {"continuation_page_bboxes": " | ".join(continuations)}
+                        if continuations else {}
+                    ),
                     "triage_tier": "review",
                     "confidence": "medium",
                     "suggested_fix": (
