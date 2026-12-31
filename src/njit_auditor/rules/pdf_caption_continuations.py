@@ -8,7 +8,9 @@ from __future__ import annotations
 
 import re
 from collections import Counter
+from collections.abc import Callable
 from dataclasses import dataclass
+from functools import cache
 from statistics import median
 
 from njit_auditor.pdf_models import BBox, PdfDocument, PdfPage, PdfTextLine, text_space_size
@@ -613,7 +615,11 @@ def _table_top_below(page: PdfPage, label: PdfTextLine) -> BBox | None:
     """Find an aligned top rule with columns below it and data after the header."""
     lines = _lines(page)
     for group in aligned_table_rules(page.horizontal_rules):
-        below = [rule for rule in group if rule.y0 > label.bbox.y1]
+        # Edge grouping sorts by x. A later, slightly wider table may
+        # otherwise supply the first border on a page with two tables.
+        below = sorted(
+            (rule for rule in group if rule.y0 > label.bbox.y1), key=lambda rule: rule.y0,
+        )
         if len(below) < 3:
             continue
         top, separator, bottom = below[0], below[1], below[-1]
@@ -629,7 +635,51 @@ def _table_top_below(page: PdfPage, label: PdfTextLine) -> BBox | None:
     return None
 
 
-def _split_table_titles(page: PdfPage) -> list[CaptionLine]:
+_TableListings = dict[str, list[tuple[str, str]]]
+
+
+def _table_listings(document: PdfDocument) -> _TableListings:
+    """Collect numbered titles through an explicit right-column folio."""
+    from njit_auditor.rules.pdf_toc_alignment import (
+        _assemble_same_baseline_toc_rows,
+        _right_edge_page_number_span,
+        detect_toc_like_pages,
+    )
+
+    listings: _TableListings = {}
+    for context in detect_toc_like_pages(document):
+        if context.page_type != "list_of_tables":
+            continue
+        # Include every same-baseline fragment, even after an internal
+        # period. Omitting one can make a shortened title appear complete.
+        rows = _assemble_same_baseline_toc_rows([
+            line for line in _lines(context.page) if line.bbox.y0 >= context.heading_bottom_y
+        ])
+        number = ""
+        parts: list[str] = []
+        for row in rows:
+            if not row.spans:
+                number = ""
+                continue
+            prefix = row.spans[0].text.strip()
+            if re.fullmatch(r"\d+(?:\.\d+)+", prefix):
+                number = prefix
+                parts = []
+                # An incomplete duplicate also makes this number ambiguous.
+                listings.setdefault(number, []).append(("", ""))
+            if not number:
+                continue
+            parts.append("".join(row.text.split()))
+            folio = _right_edge_page_number_span(row)
+            if folio is not None and folio.text.strip().isdecimal():
+                token = folio.text.strip()
+                title = "".join(parts).removeprefix(number).removesuffix(token)
+                listings[number][-1] = (title.rstrip(".…"), token)
+                number = ""
+    return listings
+
+
+def _split_table_titles(page: PdfPage, listings: Callable[[], _TableListings]) -> list[CaptionLine]:
     """Join a bold label to a regular title only directly above a ruled table."""
     if len(page.horizontal_rules) < 3 or page.page_rotation or page.is_visually_landscape:
         return []
@@ -644,6 +694,7 @@ def _split_table_titles(page: PdfPage) -> list[CaptionLine]:
             not match or match["label"].lower() != "table"
             or _has_mixed_number_segment(match["number"])
             or not label.spans or not all(span.bold for span in label.spans)
+            or any(span.bold for span in first.spans)
             or not _horizontal(label) or not _parallel_rows(label, first)
             or not 0 <= first.bbox.x0 - label.bbox.x1 <= TABLE_RULE_TOP_GAP_PT
         ):
@@ -661,12 +712,17 @@ def _split_table_titles(page: PdfPage) -> list[CaptionLine]:
         gap = top.y0 - rows[-1].bbox.y1
         if not -TABLE_RULE_EDGE_TOLERANCE_PT <= gap <= TABLE_RULE_TOP_GAP_PT:
             continue
+        # Emphasis can change the dominant font on a continuation. Each
+        # line must still contain regular text in the original title style.
+        regular = [
+            row.model_copy(update={"spans": [s for s in row.spans if not s.bold]})
+            for row in rows
+        ]
         if any(
             row.baseline_y is None or row.baseline_y >= top.y0
             or row.bbox.x1 > top.x1 + TABLE_RULE_EDGE_TOLERANCE_PT
             or _caption_boundary(row) or not _same_style(first, row)
-            or any(span.bold for span in row.spans)
-            for row in rows
+            for row in regular
         ):
             continue
         # Wrapped lines return to the label margin. Preserve their actual
@@ -684,12 +740,17 @@ def _split_table_titles(page: PdfPage) -> list[CaptionLine]:
         else:
             candidate = _SplitTableTitle(text, CaptionFragment(page.page_number, rows))
             body = candidate.caption_body
-            if (
-                len(body) >= MIN_CAPTION_BODY_LEN and not _starts_with_lowercase_word(body)
-                and not _reads_as_prose_sentence(body)
-                and not _reads_as_prose_after_float_reference(body)
-            ):
-                titles.append(candidate)
+            if (len(body) < MIN_CAPTION_BODY_LEN or _starts_with_lowercase_word(body)
+                    or _reads_as_prose_after_float_reference(body)):
+                continue
+            # An internal sentence or emphasized phrase needs independent
+            # evidence that all rows belong to this title, not adjacent prose.
+            if _reads_as_prose_sentence(body) or any(s.bold for r in rows for s in r.spans):
+                folio = _label(page)
+                expected = "".join(body.split()).removesuffix(".")
+                if not folio.isdecimal() or listings().get(match["number"]) != [(expected, folio)]:
+                    continue
+            titles.append(candidate)
     return titles
 
 
@@ -703,11 +764,16 @@ def detect_logical_caption_lines(
     # Only recover the first-line multi-sentence rejection when there is both
     # a graphic owner and a supported cross-page panel-description relationship.
     known = {(c.page_number, str(c.bbox)) for c in captions}
+
+    @cache
+    def listings() -> _TableListings:
+        return _table_listings(pdf_document)
+
     for page in pdf_document.pages:
         following = pages.get(page.page_number + 1)
         if _page_context(page) != "body":
             continue
-        recovered.extend(_split_table_titles(page))
+        recovered.extend(_split_table_titles(page, listings))
         if following is None:
             continue
         for line in _lines(page):
