@@ -79,6 +79,7 @@ _ISSUE_TYPE_LABELS: dict[str, str] = {
     "heading_phrase_not_exact": "Heading phrase not exact",
     "heading_style_issue": "Heading style issue",
     "level1_not_all_caps": "Level-1 heading not all caps",
+    "level1_title_not_centered": "Chapter title line off center",
     "level2_title_case_issue": "Level-2 heading not title case",
     "level3_sentence_case_issue": "Level-3 heading not sentence case",
     "level3_terminal_period": "Period at the end of a Level 3 heading",
@@ -319,6 +320,10 @@ _RULE_ISSUE_EXPLANATIONS: dict[tuple[str, str], str] = {
         "This means a Level 1 heading (a CHAPTER or APPENDIX title) does not "
         "appear to be in ALL CAPS. NJIT requires Level 1 headings to be ALL "
         "CAPS, bold, and centered. This applies only to Level 1 headings."
+    ),
+    ("P027", "level1_title_not_centered"): (
+        "A line of the chapter title is off center. Center each line of the title "
+        "under the chapter number, including the final line."
     ),
     ("P027", "level2_title_case_issue"): (
         "This means a Level 2 heading (numbered like 1.1 or 1.2) does not "

@@ -1,4 +1,4 @@
-"""Private-text-free cases for a confirmed Level 3 subtitle."""
+"""Synthetic Level 1 chapter titles and listed Level 3 headings."""
 
 import pytest
 
@@ -110,3 +110,55 @@ def test_listed_level_three_heading_highlights_only_terminal_period() -> None:
 def test_level_three_period_requires_listed_unambiguous_ending(doc: PdfDocument) -> None:
     assert not [f for f in check_pdf_heading_level_styles(doc)
                 if f.details["issue_type"] == "level3_terminal_period"]
+
+
+def _wrapped_chapter(
+    *, center: float = 210, child: str = "3.1 Study Design", bold: bool = True,
+    label: str = "CHAPTER 3", tail: str = "SAMPLE COLLECTION", y: float = 110,
+    first_center: float = 324, label_center: float = 324,
+) -> PdfDocument:
+    page = PdfPage(page_number=1, width=612, height=792, text_blocks=[
+        _block(label, 68, label_center - 35, label_center + 35),
+        _block("A STUDY OF ALTERNATIVE METHODS FOR", 96, first_center - 150, first_center + 150),
+        _block(tail, y, center - 95, center + 95, bold),
+        _block(child, 152, 260, 388),
+        _block("The study compares multiple procedures using separate samples.",
+               180, 108, 540, False),
+    ])
+    return PdfDocument(path="synthetic", pages=[page])
+
+
+@pytest.mark.parametrize("center", [210, 279.9, 350.1, 420])
+def test_wrapped_chapter_targets_only_displaced_title_line(center: float) -> None:
+    doc = _wrapped_chapter(center=center)
+    (finding,) = check_pdf_heading_level_styles(doc)
+    issue = "level1_title_not_centered"
+    assert finding.rule_id == "P027" and finding.details["issue_type"] == issue
+    assert finding.details["inferred_level"] == "1"
+    assert finding.details["bbox"] == f"{center - 95:.1f},110.0,{center + 95:.1f},122.0"
+    assert "SAMPLE COLLECTION" not in str(finding)
+    assert "Center" in resolve_suggested_fix_for_display("P027", issue)
+    report = audit_findings_to_json_dict([finding], {"audit_type": "pdf"})
+    assert report["findings"][0]["student_visible_problem"]
+
+
+def test_wrapped_chapter_measures_first_line_independently() -> None:
+    doc = _wrapped_chapter(first_center=258, center=306)
+    (finding,) = check_pdf_heading_level_styles(doc)
+    assert finding.details["issue_type"] == "level1_title_not_centered"
+    assert finding.details["bbox"] == "108.0,96.0,408.0,108.0"
+    assert finding.details["center_offset_pt"] == "48.0"
+
+
+@pytest.mark.parametrize("doc", [
+    _wrapped_chapter(center=306), _wrapped_chapter(center=324),
+    _wrapped_chapter(center=280), _wrapped_chapter(center=350),
+    _wrapped_chapter(child="4.1 Study Design"), _wrapped_chapter(child="General Overview"),
+    _wrapped_chapter(bold=False), _wrapped_chapter(label="APPENDIX A"),
+    _wrapped_chapter(tail="Ordinary prose in the next paragraph."),
+    _wrapped_chapter(tail="TABLE 3.1 SAMPLE DISTRIBUTION"),
+    _wrapped_chapter(y=124), _wrapped_chapter(y=96), _wrapped_chapter(label_center=200),
+])
+def test_chapter_centering_requires_clear_title_and_offset(doc: PdfDocument) -> None:
+    assert not [f for f in check_pdf_heading_level_styles(doc)
+                if f.details["issue_type"] == "level1_title_not_centered"]

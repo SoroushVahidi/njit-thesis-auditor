@@ -30,9 +30,13 @@ from njit_auditor.pdf_models import BBox, PdfDocument, PdfPage, PdfTextLine, for
 from njit_auditor.rules.pdf_headings import (
     BOLD_FONT_HINT_RE,
     EXPECTED_HEADINGS,
+    TOP_ZONE_PT,
+    _line_centering,
     find_body_start_page,
     normalize_heading_text,
 )
+from njit_auditor.rules.pdf_headings import _is_bold_line as _all_letters_bold
+from njit_auditor.rules.pdf_margins import LEFT_MARGIN_PT, RIGHT_MARGIN_PT
 from njit_auditor.rules.pdf_page_numbers import PAGE_NUM_RE
 from njit_auditor.rules.pdf_title_capitalization import (
     check_apa_title_case_phrase,
@@ -798,7 +802,68 @@ def _check_line(
     return results
 
 
-def _level_four_run_in_layout(pdf_doc: PdfDocument, page: PdfPage) -> list[AuditFinding]:
+def _wrapped_chapter_alignment(page: PdfPage, lines: list[PdfTextLine]) -> list[AuditFinding]:
+    """Check a title pair between a chapter label and its first numbered section."""
+    if len(lines) < 4:
+        return []
+    label, first, last, child = lines[:4]
+    chapter = re.fullmatch(r"CHAPTER\s*(\d+)", label.text.strip())
+    section = _L2_RE.fullmatch(child.text.strip())
+    if (
+        not chapter or label.bbox.y0 > TOP_ZONE_PT
+        or not section or section[1].split(".")[0] != chapter[1]
+        or not _is_qualified_heading(section[2])
+        or any(
+            line.line_dir not in (None, (1.0, 0.0)) or not _all_letters_bold(line)
+            for line in lines[:4]
+        )
+    ):
+        return []
+    # A wrap has a shorter pitch than either surrounding gap. Exclude
+    # adjacent captions and overlapping rows, including split columns.
+    pitch = last.bbox.y0 - first.bbox.y0
+    if (
+        pitch >= min(first.bbox.y0 - label.bbox.y0, child.bbox.y0 - last.bbox.y0)
+        or any(a.bbox.y1 > b.bbox.y0 for a, b in zip(lines[:3], lines[1:4], strict=True))
+        or any(
+            not line.text.isupper() or not _is_qualified_heading(line.text)
+            or re.match(r"^(?:CHAPTER|APPENDIX|TABLE|FIGURE|SCHEME)\s+\w|^\d+\.", line.text)
+            for line in (first, last)
+        )
+    ):
+        return []
+
+    def alignment(line: PdfTextLine) -> tuple[bool, float, str]:
+        return _line_centering(
+            line, LEFT_MARGIN_PT, page.width - RIGHT_MARGIN_PT, page_width=page.width,
+        )
+
+    if not alignment(label)[0]:
+        return []
+    results = []
+    for line in (first, last):
+        centered, offset, confidence = alignment(line)
+        if centered or confidence != "high":
+            continue
+        finding = _finding(
+            page.page_number,
+            issue_type="level1_title_not_centered",
+            inferred_level="1",
+            heading_pattern="CHAPTER",
+            message="A wrapped chapter title line is off center.",
+            expected_or_reason="Center each line of the Level 1 chapter title.",
+            line_preview="",
+            confidence=confidence,
+            bbox=line.bbox,
+        )
+        finding.details["center_offset_pt"] = f"{offset:.1f}"
+        results.append(finding)
+    return results
+
+
+def _level_four_run_in_layout(
+    pdf_doc: PdfDocument, page: PdfPage, lines: list[PdfTextLine],
+) -> list[AuditFinding]:
     """Check a complete parent, run-in title and following prose sequence.
 
     The parent and child can share the top of a page. Require the prose
@@ -807,12 +872,6 @@ def _level_four_run_in_layout(pdf_doc: PdfDocument, page: PdfPage) -> list[Audit
     from njit_auditor.rules.pdf_body_spacing import _is_body_text_line
     from njit_auditor.rules.pdf_table_regions import line_in_table, table_regions
 
-    if page.page_rotation or page.is_visually_landscape or page.text_extraction_unavailable:
-        return []
-    lines = sorted(
-        (line for block in page.text_blocks for line in block.lines if line.text.strip()),
-        key=lambda line: (line.bbox.y0, line.bbox.x0),
-    )
     results: list[AuditFinding] = []
     for i, title in enumerate(lines):
         match = _L4_RE.fullmatch(title.text.strip())
@@ -974,7 +1033,7 @@ def _subtitle_initial(
 def check_pdf_heading_level_styles(pdf_doc: PdfDocument) -> list[AuditFinding]:
     """Emit P027 warnings for numbered headings that violate expected level-specific style.
 
-    Conservative: only numbered section headings (1.1, 1.1.1, etc.) are classified.
+    Classify numbered sections and chapter headings with clear layout evidence.
     Pages with named front-matter headings, TOC/List headings, or references are skipped.
     """
     findings: list[AuditFinding] = []
@@ -985,7 +1044,15 @@ def check_pdf_heading_level_styles(pdf_doc: PdfDocument) -> list[AuditFinding]:
             continue
         if _page_has_any_heading(page, _TOC_LIST_HEADINGS):
             continue
-        findings.extend(_level_four_run_in_layout(pdf_doc, page))
+        if not (
+            page.page_rotation or page.is_visually_landscape or page.text_extraction_unavailable
+        ):
+            ordered = sorted(
+                (line for block in page.text_blocks for line in block.lines if line.text.strip()),
+                key=lambda line: (line.bbox.y0, line.bbox.x0),
+            )
+            findings.extend(_wrapped_chapter_alignment(page, ordered))
+            findings.extend(_level_four_run_in_layout(pdf_doc, page, ordered))
         merged = _split_number_headings(page)
         if page.page_number in listed:
             for line in _split_number_headings(page, require_unique_title=True).values():

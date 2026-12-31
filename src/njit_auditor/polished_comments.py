@@ -253,6 +253,9 @@ _ISSUE_TEMPLATES: dict[tuple[str, str], str] = {
         "A Level 1 heading (CHAPTER/APPENDIX title) on page {page} may not be in "
         "ALL CAPS. NJIT requires Level 1 headings to be ALL CAPS, bold, and centered."
     ),
+    ("P027", "level1_title_not_centered"): (
+        "A line of the Level 1 chapter title on page {page} appears off center."
+    ),
     ("P027", "level2_title_case_issue"): (
         "A Level 2 heading (e.g. 1.1, 1.2) on page {page} may not use Title Case. "
         "NJIT requires Level 2 headings to use Title Case, bold."
@@ -984,6 +987,7 @@ _ISSUE_REMEDIATION_OVERRIDES: dict[tuple[str, str], str] = {
     ),
     ("P020", "possible_title_capitalization_issue"): "",
     ("P027", "level1_not_all_caps"): "Use all capital letters in the Level 1 heading title.",
+    ("P027", "level1_title_not_centered"): "Center each title line under the chapter number.",
     ("P027", "level2_title_case_issue"): "Use title case for this Level 2 heading.",
     ("P027", "level3_sentence_case_issue"): "Use sentence case for this Level 3 heading.",
     ("P027", "level4_sentence_case_issue"): "Use sentence case for this Level 4 heading.",
