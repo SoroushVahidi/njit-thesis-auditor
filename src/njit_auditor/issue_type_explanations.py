@@ -202,6 +202,7 @@ _ISSUE_TYPE_LABELS: dict[str, str] = {
     "lof_mixed_numbering_format": "List of Figures mixed numbering format",
     # Captions
     "figure_label_not_bold": "Figure label in regular type",
+    "figure_description_small_type": "Small type in figure description",
     "excessive_caption_line_spacing": "Wide internal caption spacing",
     "unexpected_terminal_period": "Unexpected terminal period in caption",
     "missing_terminal_punctuation": "Missing terminal punctuation in caption",
@@ -702,6 +703,9 @@ _RULE_ISSUE_EXPLANATIONS: dict[tuple[str, str], str] = {
     ),
     ("P017", "missing_terminal_punctuation"): (
         "This means a figure description appears to be missing terminal punctuation."
+    ),
+    ("P017", "figure_description_small_type"): (
+        "Use 12 pt for the description below the figure and in the List of Figures."
     ),
     ("P017", "figure_label_not_bold"): (
         "Apply bold to the word Figure and its number at the start of the description."

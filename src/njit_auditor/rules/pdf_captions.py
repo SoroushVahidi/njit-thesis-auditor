@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from math import isfinite
 from typing import TYPE_CHECKING
 
 from njit_auditor.models import AuditFinding, Severity
@@ -501,6 +502,102 @@ def _regular_label_box(line: PdfTextLine, label: str) -> BBox | None:
     return None
 
 
+def _small_description_box(line: PdfTextLine, label: str) -> BBox | None:
+    """Measure only regular prose beside a normal-size label on one baseline."""
+    from njit_auditor.rules.pdf_font_compliance import BODY_SIZE_TOLERANCE_PT, EXPECTED_BODY_SIZE_PT
+
+    spans = [span for span in line.spans if span.text.strip()]
+    if not spans or spans[0].baseline_y is None:
+        return None
+    remaining = "".join(label.split())
+    prose = []
+    for span in spans:
+        if span.baseline_y != spans[0].baseline_y:
+            break
+        text = "".join(span.text.split())
+        if not remaining and re.fullmatch(r"\.+\d*|\d+", text):
+            break
+        if not span.font or span.size is None or not isfinite(span.size) or span.size <= 0:
+            return None
+        if remaining:
+            if not remaining.startswith(text) or (
+                abs(span.size - EXPECTED_BODY_SIZE_PT) > BODY_SIZE_TOLERANCE_PT
+            ):
+                return None
+            remaining = remaining[len(text):]
+        elif span.bold or span.extracted_bold or (
+            span.size >= EXPECTED_BODY_SIZE_PT - BODY_SIZE_TOLERANCE_PT
+        ):
+            return None
+        else:
+            prose.append(span)
+    if not prose or len("".join(span.text for span in prose).strip()) < MIN_CAPTION_BODY_LEN:
+        return None
+    return BBox(
+        x0=prose[0].bbox.x0, y0=min(span.bbox.y0 for span in prose),
+        x1=prose[-1].bbox.x1, y1=max(span.bbox.y1 for span in prose),
+    )
+
+
+def _figure_description_sizes(
+    document: PdfDocument, contexts: list[TocPageContext], captions: list[CaptionLine],
+) -> list[AuditFinding]:
+    """Corroborate undersized figure prose in both the caption and its list entry."""
+    from njit_auditor.rules.pdf_toc_alignment import extract_toc_logical_entry_lines
+
+    listed = [
+        (context.page.page_number, entry)
+        for context in contexts if context.page_type == "list_of_figures"
+        for entry in extract_toc_logical_entry_lines(context) if entry.page_number_token
+    ]
+    if not listed:
+        return []
+    starts = {
+        (c.page_number, c.bbox.x0, c.bbox.y0)
+        for c in captions if c.context == "body" and c.caption_type == "figure" and c.bbox
+    }
+    targets: dict[tuple[int, str], str] = {}
+    for page in document.pages:
+        for line in _collect_page_lines(page):
+            if (page.page_number, line.bbox.x0, line.bbox.y0) not in starts:
+                continue
+            match = _styled_caption_start(line)
+            if not match or match["label"].lower() != "figure":
+                continue
+            box = _small_description_box(line, match[0][:match.start("body")])
+            if box is None:
+                continue
+            prefix = "".join((match["number"] + match["body"]).split())
+            pairs = [
+                (p, row) for p, row in listed
+                if "".join(row.cleaned_text.split()).startswith(prefix)
+            ]
+            if len(pairs) != 1:
+                continue
+            list_page, entry = pairs[0]
+            listed_box = _small_description_box(entry.line, match["number"])
+            if listed_box is None:
+                continue
+            targets[page.page_number, format_bbox_detail(box)] = "body"
+            targets[list_page, format_bbox_detail(listed_box)] = "list_of_figures"
+
+    return [
+        AuditFinding(
+            rule_id="P017", severity=Severity.WARNING, page=number,
+            message="The figure description appears smaller than its number in both locations.",
+            details={
+                "issue_type": "figure_description_small_type",
+                "caption_type": "figure", "context": context, "bbox": bbox,
+                "suggested_fix": (
+                    "Use 12 pt for the figure description below the figure and in the "
+                    "List of Figures."
+                ),
+            },
+        )
+        for (number, bbox), context in targets.items()
+    ]
+
+
 def _figure_label_weight(
     document: PdfDocument, contexts: list[TocPageContext],
 ) -> list[AuditFinding]:
@@ -627,7 +724,7 @@ def _inline_table_titles(
 
 
 def check_pdf_captions(pdf_document: PdfDocument) -> list[AuditFinding]:
-    """Emit conservative P017 caption punctuation, capitalization and spacing warnings."""
+    """Check P017 caption punctuation, capitalization, typography and spacing."""
 
     from njit_auditor.rules.pdf_title_capitalization import (
         check_njit_title_case_phrase,
@@ -829,6 +926,7 @@ def check_pdf_captions(pdf_document: PdfDocument) -> list[AuditFinding]:
     from njit_auditor.pdf_table_continuations import recognize_table_continuations
 
     findings.extend(_figure_label_weight(pdf_document, contexts))
+    findings.extend(_figure_description_sizes(pdf_document, contexts, page_captions))
     tables = recognize_table_continuations(pdf_document)
     list_rows = [
         (context.page.page_number, entry)

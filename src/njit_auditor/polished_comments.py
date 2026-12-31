@@ -505,6 +505,9 @@ _ISSUE_TEMPLATES: dict[tuple[str, str], str] = {
         "Likely problem: A figure description on page {page} appears to be missing "
         "terminal punctuation."
     ),
+    ("P017", "figure_description_small_type"): (
+        "The figure description on page {page} appears smaller than its number."
+    ),
     ("P017", "figure_label_not_bold"): (
         "The figure label and number on page {page} appear to be in regular type."
     ),
