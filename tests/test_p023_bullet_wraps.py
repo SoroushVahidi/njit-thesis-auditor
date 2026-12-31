@@ -75,3 +75,25 @@ def test_require_explicit_body_list_evidence(case: str) -> None:
     else:
         rows[0] = _row(210, "An ordinary sentence flows onto a second row", 108)
     assert not check_pdf_body_spacing(doc)
+
+
+@pytest.mark.parametrize("variant", ["label", "column", "second-bullet", "offset", "distant"])
+def test_split_opening_row_needs_an_inline_label(variant: str) -> None:
+    doc = _sample(24)
+    rows = doc.pages[0].text_blocks[0].lines
+    label = _row(210, "Trial:" if variant != "column" else "Trial", 138, bullet=True)
+    label.bbox.x1 = label.spans[-1].bbox.x1 = 180
+    prose = _row(
+        210, "Measurements are collected from independent groups using",
+        310 if variant == "distant" else 192, bullet=variant == "second-bullet",
+    )
+    if variant == "offset":
+        prose.baseline_y = 223
+    rows[:1] = [label, prose]
+    findings = check_pdf_body_spacing(doc)
+    if variant == "label":
+        finding, = findings
+        assert finding.details["issue_type"] == "bullet_item_not_single_spaced"
+        assert finding.details["bbox"] == "126.0,210.0,540.0,246.0"
+    else:
+        assert not findings

@@ -368,17 +368,40 @@ def _bullet_block_band_ranges(
     return bands
 
 
+def _bullet_opening_row(row: list[PdfTextLine]) -> PdfTextLine | None:
+    """Rejoin a short inline label and its prose only on a common baseline."""
+    if len(row) == 1:
+        return row[0]
+    if len(row) != 2:
+        return None
+    label, prose = sorted(row, key=lambda line: line.bbox.x0)
+    if (
+        not label.text.rstrip().endswith(":") or len(label.spans) < 2
+        or label.spans[0].text.strip() != "•" or not prose.spans
+        or not label.spans[1].size or label.spans[1].size != prose.spans[0].size
+        or label.baseline_y is None or label.baseline_y != prose.baseline_y
+        or not 0 <= prose.bbox.x0 - label.bbox.x1 <= label.bbox.height + _ROW_Y_TOLERANCE_PT
+        or BULLET_PREFIX_RE.match(prose.text)
+    ):
+        return None
+    return label.model_copy(update={
+        "text": label.text + " " + prose.text,
+        "bbox": label.bbox.model_copy(update={"x1": prose.bbox.x1}),
+        "spans": label.spans + prose.spans,
+    })
+
+
 def _wrapped_bullets(
     page: PdfPage, lines: list[PdfTextLine], excluded: set[int],
 ) -> list[AuditFinding]:
     """Measure a hanging wrap from its own marker, never the gap between items."""
     findings = []
     for row, following in pairwise(_group_into_rows(lines)):
-        if len(row) != 1:
+        if any(id(line) in excluded for line in row):
             continue
-        first = row[0]
-        if (len(first.spans) < 2 or first.spans[0].text.strip() != "•"
-                or len(first.text) < MIN_LINE_TEXT_LEN or id(first) in excluded):
+        first = _bullet_opening_row(row)
+        if (first is None or len(first.spans) < 2 or first.spans[0].text.strip() != "•"
+                or len(first.text) < MIN_LINE_TEXT_LEN):
             continue
         start = first.spans[1]
         size = start.size
