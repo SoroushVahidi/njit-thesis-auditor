@@ -184,6 +184,8 @@ def _secondary_margin_fix(
         return _REFERENCES_FIX
     if content_kind == "table_layout":
         return _TABLE_FIX
+    if content_kind == "display_equation":
+        return "Try splitting the equation across two lines."
     if content_kind == "figure_layout":
         return _FIGURE_FIX
     if content_kind == "code_listing":

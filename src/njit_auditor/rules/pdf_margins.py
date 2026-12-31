@@ -22,7 +22,11 @@ from njit_auditor.pdf_models import (
     PdfTextLine,
     format_bbox_detail,
 )
-from njit_auditor.rules.pdf_page_numbers import PAGE_NUM_RE, _is_top_or_bottom_zone
+from njit_auditor.rules.pdf_page_numbers import (
+    MATH_SYMBOL_FONT_PREFIXES,
+    PAGE_NUM_RE,
+    _is_top_or_bottom_zone,
+)
 from njit_auditor.rules.pdf_table_regions import in_one_ruled_table
 
 INCH_TO_PT = 72.0
@@ -832,6 +836,39 @@ def _overflow_display_bbox(
     return BBox(x0=segment.x0, y0=y0, x1=segment.x1, y1=y1)
 
 
+def _display_with_detached_number(page: PdfPage, line: PdfTextLine, right: float) -> bool:
+    """Recognize an isolated equation with its number just below the right edge."""
+    lhs, _, rhs = line.text.partition("=")
+    if not lhs.strip() or not rhs.strip():
+        return False
+    math_crosses = False
+    for span in line.spans:
+        font = (span.font or "").lower().split("+")[-1]
+        if font.startswith(MATH_SYMBOL_FONT_PREFIXES):
+            if span.text.strip() and span.bbox.x1 > right:
+                math_crosses = True
+        elif re.search(r"[A-Za-z]{2,}", span.text):
+            return False
+    if not math_crosses or not any(
+        len(block.lines) == 1 and block.lines[0] is line for block in page.text_blocks
+    ):
+        return False
+
+    # A number elsewhere on the page is not evidence for this display.
+    below = (
+        block for block in page.text_blocks
+        if block.text.strip() and block.bbox.y0 >= line.bbox.y1
+    )
+    label = min(below, key=lambda block: block.bbox.y0, default=None)
+    return bool(
+        label
+        and len(label.lines) == 1
+        and label.bbox.y0 - line.bbox.y1 <= label.bbox.height
+        and abs(label.bbox.x1 - right) <= OVERFLOW_TOLERANCE_PT
+        and re.fullmatch(r"\((?:[A-Za-z]\.)?\d+(?:\.\d+)*\)", label.text.strip())
+    )
+
+
 def run_pdf_margin_rule(
     pdf_doc: PdfDocument,
     *,
@@ -959,15 +996,21 @@ def run_pdf_margin_rule(
             if confidence == "low":
                 continue
 
-            # The caption can fit while the cells overflow. Refine the advice
-            # only after all margin decisions, using every line on this side.
+            # Refine the advice only after all margin decisions, using every
+            # line on this side. Cell layout takes precedence over math in cells.
             if (
                 side in (MarginSide.LEFT, MarginSide.RIGHT)
                 and content_kind == "text_paragraph"
                 and page_context in {"general", "body"}
-                and in_one_ruled_table(page, [v.line for v in violations])
             ):
-                content_kind = "table_layout"
+                if in_one_ruled_table(page, [v.line for v in violations]):
+                    content_kind = "table_layout"
+                elif (
+                    side is MarginSide.RIGHT
+                    and count == 1
+                    and _display_with_detached_number(page, worst_violation.line, allowed_x1)
+                ):
+                    content_kind = "display_equation"
 
             # `bbox` stays the union of every violating line's box, unchanged, for
             # backward compatibility with any consumer reading a single box (e.g.

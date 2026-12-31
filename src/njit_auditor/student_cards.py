@@ -118,15 +118,28 @@ def margin_presentation(
     if not sides:
         target = "required margin boundary"
     kind = str(details.get("margin_content_kind", ""))
-    action = {
+    actions = {
         "table_layout": "wrap the marked table text or adjust its column width",
+        "display_equation": "split the equation across two lines",
         "figure_layout": "adjust the marked caption text or its position",
         "code_listing": "wrap the long line or reduce the listing width",
         "references_hanging_indent": "check the reference indentation and wrap long URLs",
         "toc_entry": "check the entry's tab stops, leaders, and indentation",
         "approval_date_layout": "move or shorten the date/signature line",
-    }.get(kind, "adjust that text's wrapping, indentation, or position")
+    }
+    default_action = "adjust that text's wrapping, indentation, or position"
+    action = actions.get(kind, default_action)
     fix = f"Compare the marked text with the {target}. If it crosses the boundary, {action}."
+    if len(known) == len(observations) > 1 and any(
+        item.get("margin_content_kind") == "display_equation" for item, _, _ in known
+    ):
+        # A page card can represent both an equation and unrelated text.
+        steps = [
+            f"For the {side} margin, "
+            f"{actions.get(str(item.get('margin_content_kind')), default_action)}."
+            for item, side, _ in known
+        ]
+        fix = "Check each marked crossing. " + " ".join(dict.fromkeys(steps))
     return {
         "student_summary": " ".join(dict.fromkeys(summary))
         or "The check flagged a possible text crossing near a margin.",
