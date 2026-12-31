@@ -157,6 +157,7 @@
     "tests/test_p071_p024_q_metadata_20261006.py",
     "tests/test_p071_references_section_localization_recall.py",
     "tests/test_p072_approval_page_heading_gate_recall.py",
+    "tests/test_p074_title_location.py",
     "tests/test_p078_issue_specific_fix.py",
     "tests/test_p078_pdf_abstract_keywords.py",
     "tests/test_p080_docx_comments.py",
