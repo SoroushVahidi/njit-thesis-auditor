@@ -168,6 +168,7 @@
     "tests/test_p038_heading_number.py",
     "tests/test_p039_hierarchy_highlight.py",
     "tests/test_p043_compact_paragraphs.py",
+    "tests/test_p045_publication_period.py",
     "tests/test_p045_wrapped_entry_targets.py",
     "tests/test_p053_title_period_before_leaders.py",
     "tests/test_p061_lot_lof_cross_page_entry_ordering.py",
