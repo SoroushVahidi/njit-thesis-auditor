@@ -350,6 +350,9 @@ _ISSUE_TEMPLATES: dict[tuple[str, str], str] = {
     ("P023", "extra_space_before_run_in_paragraph"): (
         "The highlighted paragraph on page {page} has extra space before its bold opening."
     ),
+    ("P023", "numbered_item_not_single_spaced"): (
+        "The lines within a numbered list item on page {page} appear double-spaced."
+    ),
     ("P023", "blank_line_above_level_three_heading"): (
         "The level-three heading on page {page} appears to have a blank line above it."
     ),
@@ -977,6 +980,9 @@ _ISSUE_REMEDIATION_OVERRIDES: dict[tuple[str, str], str] = {
     ("P023", "multiline_body_heading_not_single_spaced"): (
         "Single-space the wrapped lines within this heading. Keep the normal "
         "spacing between the heading and the body paragraph."
+    ),
+    ("P023", "numbered_item_not_single_spaced"): (
+        "Single-space the lines within this numbered item. Keep the spacing between items."
     ),
     ("P023", "blank_line_above_level_three_heading"): (
         "Remove the blank line above this level-three heading. Keep the normal body spacing."

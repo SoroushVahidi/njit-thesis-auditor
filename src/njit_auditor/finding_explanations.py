@@ -272,6 +272,10 @@ _EXPLANATION_TEMPLATES: dict[tuple[str, str], str] = {
         "Remove the extra space before the highlighted paragraph and keep the body text "
         "double-spaced."
     ),
+    ("P023", "numbered_item_not_single_spaced"): (
+        "Two lines of a numbered list item appear double-spaced. Single-space the "
+        "lines within this item and keep the spacing between items."
+    ),
     ("P023", "blank_line_above_level_three_heading"): (
         "Problem: The gap above this level-three heading appears to contain a blank line. "
         "Remove the extra line above the heading and keep the surrounding body spacing."

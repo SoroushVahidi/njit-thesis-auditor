@@ -19,7 +19,8 @@ Lines excluded per page:
   - Named front-matter heading lines.
   - Page-number candidates.
   - Figure/table caption lines.
-  - Bullet or list item lines.
+  - Bullet or list item lines. Check internal wraps in sequentially numbered
+    lists separately from the prose vote.
   - Lines shorter than 30 characters or with low alpha density.
 
 Heuristic thresholds:
@@ -53,7 +54,12 @@ from njit_auditor.rules.pdf_captions import detect_caption_lines
 from njit_auditor.rules.pdf_headings import (
     find_body_start_page as pdf_headings_find_body_start_page,
 )
-from njit_auditor.rules.pdf_page_numbers import PAGE_NUM_RE, TOP_BOTTOM_ZONE_RATIO
+from njit_auditor.rules.pdf_margins import LEFT_MARGIN_PT, RIGHT_MARGIN_PT
+from njit_auditor.rules.pdf_page_numbers import (
+    PAGE_NUM_RE,
+    TOP_BOTTOM_ZONE_RATIO,
+    _int_to_roman_lower,
+)
 from njit_auditor.rules.pdf_references_citations_structural import (
     references_section_page_numbers,
 )
@@ -255,6 +261,128 @@ def _table_band_ranges(
             prev_top = line.bbox.y0
         bands.append((caption_bbox.y0, band_bottom))
     return bands
+
+
+def _numbered_item_rows(lines: list[PdfTextLine]) -> list[PdfTextLine]:
+    """Rejoin a script fragment only when its remaining text returns to the baseline."""
+    rows: list[PdfTextLine] = []
+    for line in sorted(lines, key=lambda item: (item.bbox.y0, item.bbox.x0)):
+        if rows and rows[-1].spans and len(line.spans) > 1:
+            prev = rows[-1]
+            size = prev.spans[0].size
+            script = line.spans[0]
+            if (
+                size and script.size and script.size < size
+                and prev.baseline_y is not None
+                and prev.bbox.x0 < line.bbox.x0 < prev.bbox.x1 < line.bbox.x1
+                and line.bbox.y0 < prev.bbox.y1
+                and any(
+                    s.size == size and s.baseline_y is not None
+                    and abs(s.baseline_y - prev.baseline_y) <= _ROW_Y_TOLERANCE_PT
+                    for s in line.spans
+                )
+            ):
+                rows[-1] = prev.model_copy(update={
+                    "text": prev.text + line.text,
+                    "spans": prev.spans + line.spans,
+                    "bbox": prev.bbox.model_copy(update={
+                        "x1": line.bbox.x1, "y1": max(line.bbox.y1, prev.bbox.y1),
+                    }),
+                })
+                continue
+        rows.append(line)
+    return rows
+
+
+def _numbered_item_wraps(page: PdfPage, lines: list[PdfTextLine]) -> list[AuditFinding]:
+    """Check an internal wrap after consecutive items confirm a numbered body list."""
+    rows = _numbered_item_rows(lines)
+    findings = []
+    for i, intro in enumerate(rows):
+        if not intro.text.rstrip().endswith(":") or intro.baseline_y is None or not intro.spans:
+            continue
+        size = intro.spans[0].size
+        if not size or size <= 0:
+            continue
+        previous_y = intro.baseline_y
+        marker_right: float | None = None
+        j = i + 1
+        roman = j < len(rows) and rows[j].text.startswith("(")
+        items = 0
+        pending = []
+        while j < len(rows):
+            opening = rows[j]
+            number = items + 1
+            marker = f"({_int_to_roman_lower(number)})" if roman else f"{number}."
+            spans = opening.spans
+            count = 3 if roman else 1
+            if (
+                len(spans) <= count or "".join(s.text for s in spans[:count]) != marker
+                or spans[count].bold or spans[count].size != size or spans[0].size != size
+                or opening.baseline_y is None
+                or not size <= opening.baseline_y - previous_y <= PARAGRAPH_BREAK_RATIO * size
+                or not _is_body_text_line(
+                    opening.model_copy(update={"text": opening.text[len(marker):]}), page.height,
+                )
+            ):
+                break
+            right = spans[count - 1].bbox.x1
+            if marker_right is not None and abs(right - marker_right) > _ROW_Y_TOLERANCE_PT:
+                break
+            items += 1
+            j += 1
+            marker_right = right
+            previous_y = opening.baseline_y
+            if opening.text.rstrip().endswith((".", "!", "?")):
+                continue
+            # A wrap either hangs under the text or returns to the body margin.
+            if j == len(rows):
+                break
+            lower = rows[j]
+            if (
+                lower.baseline_y is None or not lower.spans
+                or lower.spans[0].size != size or lower.spans[0].bold
+                or not lower.text.lstrip()[:1].islower() or CAPTION_PREFIX_RE.match(lower.text)
+                or BULLET_PREFIX_RE.match(lower.text)
+                or abs(opening.bbox.x1 - (page.width - RIGHT_MARGIN_PT)) > _ROW_Y_TOLERANCE_PT
+                or all(abs(lower.bbox.x0 - x) > _ROW_Y_TOLERANCE_PT
+                       for x in (LEFT_MARGIN_PT, spans[count].bbox.x0))
+            ):
+                break
+            pitch = lower.baseline_y - opening.baseline_y
+            if abs(pitch - 2 * size) <= _ROW_Y_TOLERANCE_PT:
+                pending.append(_numbered_item_finding(page, opening, lower, pitch, size))
+            if not lower.text.rstrip().endswith((".", "!", "?")):
+                break
+            previous_y = lower.baseline_y
+            j += 1
+        # A lone ordinal could be a label or heading. Require a sequence.
+        if items >= 2:
+            findings.extend(pending)
+    return findings
+
+
+def _numbered_item_finding(
+    page: PdfPage, opening: PdfTextLine, lower: PdfTextLine, pitch: float, size: float,
+) -> AuditFinding:
+    box = BBox(
+        x0=min(opening.bbox.x0, lower.bbox.x0), y0=opening.bbox.y0,
+        x1=max(opening.bbox.x1, lower.bbox.x1), y1=lower.bbox.y1,
+    )
+    return AuditFinding(
+        rule_id="P023", page=page.page_number, severity=Severity.WARNING,
+        message="The wrapped lines within this numbered item appear double-spaced.",
+        details={
+            "issue_type": "numbered_item_not_single_spaced",
+            "bbox": format_bbox_detail(box),
+            "line_pitch_pt": f"{pitch:.2f}",
+            "font_size_pt": f"{size:.2f}",
+            "suggested_fix": (
+                "Single-space the lines within this numbered item. "
+                "Keep the spacing between items."
+            ),
+        },
+    )
 
 
 def _line_in_bands(line: PdfTextLine, bands: list[tuple[float, float]]) -> bool:
@@ -533,7 +661,7 @@ def _run_in_paragraph_gaps(
 
 
 def check_pdf_body_spacing(pdf_doc: PdfDocument) -> list[AuditFinding]:
-    """Emit P023 warnings when body text appears not to be double-spaced.
+    """Check numbered list wraps independently from P023 body text spacing.
 
     Check hanging bullet wraps and extra space before run-in paragraphs independently.
     One prose finding per affected page. Requires strong evidence: ≥ 8 suspicious gaps,
@@ -582,6 +710,16 @@ def check_pdf_body_spacing(pdf_doc: PdfDocument) -> list[AuditFinding]:
             structural_regions=tuple(regions),
         )
         figure_bands = _figure_caption_band_ranges(all_lines, page_font_size)
+        if body_start is not None and any(line.text.rstrip().endswith(":") for line in all_lines):
+            # Preserve excluded rows as boundaries so a list cannot bridge a table.
+            candidates = [
+                line.model_copy(update={"spans": []}) if (
+                    line_in_table(line, regions) or _line_in_bands(line, table_bands)
+                    or _line_in_bands(line, figure_bands)
+                ) else line
+                for line in all_lines
+            ]
+            findings.extend(_numbered_item_wraps(page, candidates))
         bullet_bands = _bullet_block_band_ranges(all_lines, page_font_size)
         if bullet_bands or body_start is not None:
             excluded = {

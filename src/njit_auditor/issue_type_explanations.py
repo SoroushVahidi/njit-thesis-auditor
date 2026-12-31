@@ -60,6 +60,7 @@ _ISSUE_TYPE_LABELS: dict[str, str] = {
     "extra_space_before_run_in_paragraph": "Extra space before a run-in paragraph",
     "bullet_item_not_single_spaced": "Wide spacing inside a bullet item",
     "possible_body_text_not_double_spaced": "Body text not double-spaced",
+    "numbered_item_not_single_spaced": "Wide spacing within a numbered item",
     "excessive_line_gap": "Excessive line gap",
     "early_break_in_continuing_paragraph": "Early page break within a paragraph",
     "blank_line_above_continuing_body_text": "Blank line above continuing body text",
@@ -419,6 +420,10 @@ _RULE_ISSUE_EXPLANATIONS: dict[tuple[str, str], str] = {
     ("P023", "extra_space_before_run_in_paragraph"): (
         "The regular text beside the bold opening continues on the same line. The gap above "
         "this paragraph exceeds the double spacing on both sides."
+    ),
+    ("P023", "numbered_item_not_single_spaced"): (
+        "This numbered item wraps onto a double-spaced line. Single-space the lines "
+        "within this item and keep the spacing between items."
     ),
     ("P023", "blank_line_above_level_three_heading"): (
         "Nearby prose lines indicate that there is room for an extra blank line above "
