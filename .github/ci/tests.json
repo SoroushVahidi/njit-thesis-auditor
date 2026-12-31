@@ -145,6 +145,7 @@
     "tests/test_p026_latin_modern_ester_confirmed.py",
     "tests/test_p027_subtitle_initial.py",
     "tests/test_p029_roman_sequence.py",
+    "tests/test_p032_chapter_peer_pitch.py",
     "tests/test_p032_chapter_wrap_local_pitch.py",
     "tests/test_p039_hierarchy_highlight.py",
     "tests/test_p043_compact_paragraphs.py",
