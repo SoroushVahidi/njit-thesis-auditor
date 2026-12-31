@@ -299,21 +299,22 @@ def _dot_in_source_runs(
     return found
 
 
-def _source_run_ends_with_period(
+def _source_run_period_left(
     runs: _SourceRuns,
     preceding: Glyph,
     period: Glyph,
     leader: Glyph,
     period_baseline: float,
     leader_baseline: float,
-) -> bool:
+) -> float | None:
+    """Locate a terminal period in the title run, separate from the leaders."""
     title_match = _dot_in_source_runs(runs, period, period_baseline)
     leader_match = _dot_in_source_runs(runs, leader, leader_baseline)
     if title_match is None or leader_match is None or title_match[0] == leader_match[0]:
-        return False
+        return None
     run_index, offset = title_match
     run = runs[run_index]
-    return (
+    if (
         offset > 0
         and run[offset - 1][0] == ord(preceding.char)
         and (
@@ -321,7 +322,9 @@ def _source_run_ends_with_period(
             or abs(run[offset - 1][3][2] - preceding.x1) <= _POSITION_EPSILON_PT
         )
         and all(0 <= char[0] <= 0x10FFFF and chr(char[0]).isspace() for char in run[offset + 1:])
-    )
+    ):
+        return run[offset][2][0]
+    return None
 
 
 def _span_at_glyph(spans: list[PdfTextSpan], offset: int) -> tuple[PdfTextSpan, int] | None:
@@ -339,6 +342,8 @@ def _mixed_dot_period_bbox(
     match: re.Match[str],
     source_runs: Callable[[], _SourceRuns] | None,
     detached: dict[float, list[Glyph]],
+    *,
+    require_source_run: bool = False,
 ) -> tuple[BBox, float] | None:
     """Locate the attached period and the first leader on the final title row."""
     if match.end() < MIN_ENTRY_TEXT_LEN:
@@ -382,19 +387,23 @@ def _mixed_dot_period_bbox(
     leaders = _with_detached_followers(
         entry, [glyphs[i] for i in tail[2:]], last_baseline, detached
     )
-    if _has_peer_leader_evidence(entry, peers, period, leaders, detached):
+    left = period.x0
+    if require_source_run or _has_peer_leader_evidence(entry, peers, period, leaders, detached):
         # Only a matched title run ending in the period resolves conflicting
         # grid evidence. The first leader has its own baseline even when the
         # layout parser groups both spans into the same visual row.
         if source_runs is None or span.baseline_y is None or leader_baseline is None:
             return None
-        if not _source_run_ends_with_period(
+        run_left = _source_run_period_left(
             source_runs(), preceding, period, leader, span.baseline_y, leader_baseline
-        ):
+        )
+        if run_left is None:
             return None
+        if require_source_run and left is None:
+            left = run_left
     # A span ending at an unmeasured period still gives a title-only box.
     bbox = BBox(
-        x0=period.x0 if period.x0 is not None else span.bbox.x0,
+        x0=left if left is not None else span.bbox.x0,
         y0=span.bbox.y0,
         x1=period.x1,
         y1=span.bbox.y1,

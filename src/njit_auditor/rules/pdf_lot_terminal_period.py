@@ -15,9 +15,14 @@ P053 checks that LoT entries do NOT have a terminal period.
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
+from functools import cache, partial
 
+from njit_auditor.digital_commons_wrapper import page_identity
 from njit_auditor.models import AuditFinding, Severity
 from njit_auditor.pdf_models import PdfDocument, format_bbox_detail
+from njit_auditor.rules import pdf_toc_terminal_period as toc_period
+from njit_auditor.rules.pdf_indentation import _AMBIGUOUS_PERIOD_ENDING_RE
 from njit_auditor.rules.pdf_toc_alignment import (
     TocEntryLine,
     TocPageContext,
@@ -90,18 +95,38 @@ def _check_lot_terminal_period_page(
     context: TocPageContext,
     entries: list[TocEntryLine],
     page_entry_offset: int,
+    source_runs: Callable[[], toc_period._SourceRuns],
 ) -> list[AuditFinding]:
     findings: list[AuditFinding] = []
+    detached = toc_period._detached_dots(context.page)
     for idx, entry in enumerate(entries):
         if entry.page_number_token is None:
             continue
         entry_text = _extract_lot_entry_text(entry)
         if entry_text is None:
             continue
-        if not _TERMINAL_PERIOD_RE.search(entry_text):
-            continue
-        if is_isolated_terminal_grid_leader_dot(entry, entries):
-            continue
+        bbox = entry.line.bbox
+        leader_start = None
+        if _TERMINAL_PERIOD_RE.search(entry_text):
+            if is_isolated_terminal_grid_leader_dot(entry, entries):
+                continue
+        else:
+            # Removing spaced ASCII leaders can also remove a real period.
+            # A grid dot can touch the last letter, so require the authored
+            # title run to end in the period before a separate leader run.
+            title = toc_period._without_folio(entry.cleaned_text, entry.page_number_token)
+            match = toc_period._MIXED_DOT_SUFFIX_RE.search(title)
+            if (
+                not match or not title[match.start() - 1].isalpha()
+                or _AMBIGUOUS_PERIOD_ENDING_RE.search(title[:match.end()])
+            ):
+                continue
+            period = toc_period._mixed_dot_period_bbox(
+                entry, entries, title, match, source_runs, detached, require_source_run=True,
+            )
+            if period is None:
+                continue
+            bbox, leader_start = period
         details = {
             "issue_type": "lot_entry_has_terminal_period",
             "page": str(context.page.page_number),
@@ -109,10 +134,12 @@ def _check_lot_terminal_period_page(
             "entry_index": str(page_entry_offset + idx),
             "terminal_punctuation": ".",
             "page_number_token_present": "true",
-            "bbox": format_bbox_detail(entry.line.bbox),
+            "bbox": format_bbox_detail(bbox),
             "triage_tier": "medium",
             "source_q_rule_id": "Q065",
         }
+        if leader_start is not None:
+            details["highlight_right_limit"] = str(leader_start)
         findings.append(
             AuditFinding(
                 rule_id="P053",
@@ -139,7 +166,9 @@ def check_pdf_lot_terminal_period(pdf_document: PdfDocument) -> list[AuditFindin
         entries = extract_toc_entry_lines(context)
         if len(entries) < 2:
             continue
-        page_findings = _check_lot_terminal_period_page(context, entries, entry_offset)
+        index = page_identity(context.page).original_page_index
+        source_runs = cache(partial(toc_period._read_source_runs, pdf_document.pdf_source, index))
+        page_findings = _check_lot_terminal_period_page(context, entries, entry_offset, source_runs)
         findings.extend(page_findings)
         entry_offset += len(entries)
     return findings

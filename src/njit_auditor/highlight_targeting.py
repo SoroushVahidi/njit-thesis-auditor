@@ -243,7 +243,7 @@ def parse_highlight_bboxes_from_details(
     if line_bbox is None:
         line_bbox = _parse_bbox_text(str(details.get("rect", "")).strip())
     if line_bbox is not None:
-        if rule_id == "P054":
+        if rule_id in {"P053", "P054"}:
             try:
                 leader_x = float(details.get("highlight_right_limit", ""))
             except ValueError:
