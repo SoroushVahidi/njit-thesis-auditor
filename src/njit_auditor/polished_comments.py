@@ -2293,6 +2293,14 @@ def build_polished_comment(
     ):
         issue = "abstract_word_count_exceeded"
 
+    if (
+        rule_id == "P017"
+        and issue == "caption_source_repeated_in_list"
+        and safe_details.get("citation_position") == "opening"
+    ):
+        body = "The same opening citation appears in the figure description and its list entry."
+        return _finish_comment(body, rule_id=rule_id, issue_type=issue, specific=True)
+
     if rule_id == "P013" and issue == "page_number_candidate":
         body = _p013_candidate_comment(page=page, details=safe_details)
         return _finish_comment(body, rule_id=rule_id, issue_type=issue, specific=True)
