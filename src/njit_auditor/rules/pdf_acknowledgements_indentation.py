@@ -128,7 +128,7 @@ _ACKNOWLEDGEMENT_ROLES = (
 )
 
 
-def _opening_roles(text: str) -> list[int]:
+def _opening_thanks(text: str) -> str:
     """Only the opening expression of thanks identifies the paragraph's recipients."""
     opening = re.split(
         r"(?<=[.!?])\s+(?=[A-Z])|\b(?:because|although|even though|or else|whereas)\b",
@@ -139,9 +139,12 @@ def _opening_roles(text: str) -> list[int]:
         r"acknowledg(?:e|ing)|indebted|funded by)\b|^\s*(?:advis[eo]r|committee)\s*:",
         opening, re.IGNORECASE,
     ):
-        return []
+        return ""
     # The explanation of a contribution may mention a different person or job.
-    opening = re.sub(r",\s*(?:who|whom|whose)\b[^,]*,\s*", " ", opening, flags=re.I)
+    return re.sub(r",\s*(?:who|whom|whose)\b[^,]*,\s*", " ", opening, flags=re.I)
+
+
+def _opening_roles(opening: str) -> list[int]:
     clauses = re.split(r"\band\s+(?=(?:my|our|the)\b)", opening, flags=re.I)
     recipient = " and ".join(
         re.split(r"\b(?:who|whose|whom|for)\b", clause, maxsplit=1, flags=re.I)[0]
@@ -153,6 +156,20 @@ def _opening_roles(text: str) -> list[int]:
     ]
     recipients = [index for index in roles if index in {0, 1, 4}]
     return recipients or roles
+
+
+def _includes_personal_recipients(opening: str) -> bool:
+    """Check direct coordination with an academic role before any contribution clause."""
+    recipients = re.split(r"\b(?:who|whose|whom|for)\b", opening, maxsplit=1, flags=re.I)[0]
+    for _, role in _ACKNOWLEDGEMENT_ROLES[:2]:
+        match = re.search(role, recipients, re.I)
+        if match and re.fullmatch(
+            r"(?:\s+members)?(?:,\s+[\w-]+)*,?\s+and\s+(?:(?:my|our)\s+)?"
+            r"(?:friends(?: and family)?|parents|family(?: and friends)?)[,.!?]?\s*",
+            recipients[match.end():], re.I,
+        ):
+            return True
+    return False
 
 
 def check_pdf_acknowledgements_organization(document: PdfDocument) -> list[AuditFinding]:
@@ -177,10 +194,11 @@ def check_pdf_acknowledgements_organization(document: PdfDocument) -> list[Audit
             paragraphs.append([])
         paragraphs[-1].append(line)
 
-    categorized: list[list[int]] = []
-    for paragraph in paragraphs:
-        text = " ".join(line.text_with_separators or line.text for line in paragraph)
-        categorized.append(_opening_roles(text))
+    openings = [
+        _opening_thanks(" ".join(line.text_with_separators or line.text for line in paragraph))
+        for paragraph in paragraphs
+    ]
+    categorized = [_opening_roles(opening) for opening in openings]
     singleton = [(index, roles[0]) for index, roles in enumerate(categorized) if len(roles) == 1]
     order_violation = next(
         (index for (_, previous), (index, later) in zip(singleton, singleton[1:])
@@ -203,10 +221,15 @@ def check_pdf_acknowledgements_organization(document: PdfDocument) -> list[Audit
                 ),
             },
         )]
-    # Missing role text may reflect extraction or a paragraph that uses only names.
-    # Offer a separation review only when the two opening roles occur together.
+    # Preserve the joint advisor/committee review when both checks apply.
     joint = next((i for i, roles in enumerate(categorized[:2]) if 0 in roles and 1 in roles), None)
-    if joint is not None:
+    target = joint
+    if target is None:
+        target = next(
+            (i for i, opening in enumerate(openings[:2]) if _includes_personal_recipients(opening)),
+            None,
+        )
+    if target is not None:
         return [AuditFinding(
             rule_id="P043",
             severity=Severity.WARNING,
@@ -214,11 +237,15 @@ def check_pdf_acknowledgements_organization(document: PdfDocument) -> list[Audit
             message="Human review: verify the organization of the Acknowledgments.",
             details={
                 "issue_type": "acknowledgements_group_order_review",
-                "bbox": format_bbox_detail(paragraphs[joint][0].bbox),
+                "bbox": format_bbox_detail(paragraphs[target][0].bbox),
                 "triage_tier": "review",
+                **({"personal_recipients": "true"} if joint is None else {}),
                 "suggested_fix": (
                     "Check separate advisor and committee paragraphs, then applicable support, "
                     "then personal acknowledgments."
+                    if joint is not None
+                    else "Consider a separate paragraph for personal thanks. Place it last, "
+                    "after any support groups."
                 ),
             },
         )]

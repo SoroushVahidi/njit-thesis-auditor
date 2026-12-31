@@ -2218,6 +2218,12 @@ def build_polished_comment(
         k: v for k, v in (details or {}).items() if k not in _BLOCKED_DETAIL_KEYS
     }
     issue = issue_type or safe_details.get("issue_type", "")
+    if (
+        rule_id == "P043" and issue == "acknowledgements_group_order_review"
+        and safe_details.get("personal_recipients") == "true"
+    ):
+        body = "An opening paragraph may combine academic and personal thanks."
+        return _finish_comment(body, rule_id=rule_id, issue_type=issue, specific=True)
     if rule_id == "P062" and issue == P062_ISSUE:
         if pair := describe_p062_pair(safe_details):
             return _finish_comment(pair, rule_id=rule_id, issue_type=issue, specific=True)

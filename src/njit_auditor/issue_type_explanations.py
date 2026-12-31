@@ -822,8 +822,8 @@ _RULE_ISSUE_EXPLANATIONS: dict[tuple[str, str], str] = {
         "and technical support, and finish with personal acknowledgments."
     ),
     ("P043", "acknowledgements_group_order_review"): (
-        "The advisor and committee appear together in an opening paragraph. Check their "
-        "paragraphs and include support groups where applicable."
+        "An opening paragraph may thank several groups together. Check for separate advisor "
+        "and committee paragraphs, then applicable support groups, then personal thanks."
     ),
     ("P044", "abstract_first_paragraph_indented"): (
         "This means the first paragraph on the Abstract page appears indented. "
@@ -1564,6 +1564,14 @@ def explain_issue_type(
     counts) to make the explanation specific instead of generic.
     """
     safe_details = details or {}
+    if (
+        rule_id == "P043" and issue_type == "acknowledgements_group_order_review"
+        and safe_details.get("personal_recipients") == "true"
+    ):
+        return (
+            "An opening paragraph appears to combine academic and personal thanks. "
+            "Check whether family or friends should be thanked separately at the end."
+        )
     if rule_id == "P062" and issue_type == P062_ISSUE:
         if pair := describe_p062_pair(safe_details):
             return pair
