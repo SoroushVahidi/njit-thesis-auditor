@@ -100,6 +100,24 @@ def test_live_writer_shutdown(database, monkeypatch):
         assert db.execute("SELECT clean_shutdown FROM schema_meta").fetchone()[0] == 1
 
 
+@pytest.mark.parametrize("size", [100, 101, 1000])
+def test_shutdown_drains_ready_batches_without_idle_waits(database, monkeypatch, size):
+    collector = manual_collector(database)
+    for _ in range(size):
+        collector.emit(PageView("2030-01-01"))
+    # Run the writer synchronously with an already closed admission queue.
+    collector.thread = None
+    collector.stop()
+    waits = []
+    monkeypatch.setattr(collector._wake, "wait", waits.append)
+    collector._run()
+    assert waits == []
+    assert collector.dropped == 0
+    with sqlite3.connect(database) as db:
+        assert db.execute("SELECT SUM(n) FROM daily_count").fetchone()[0] == size
+        assert db.execute("SELECT clean_shutdown FROM schema_meta").fetchone()[0] == 1
+
+
 def test_shutdown_bound_blocked_writer(database, monkeypatch):
     collector = BoundedCollector(database, FakeClock())
     entered, release = threading.Event(), threading.Event()

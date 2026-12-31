@@ -495,8 +495,12 @@ class BoundedCollector:
                         self._probe_at = self.clock.monotonic() + 60
                     if self._stop.is_set():
                         break
-                if self._stop.is_set() and self.queue.empty() and self.pending is None:
-                    break
+                if self._stop.is_set() and self.pending is None:
+                    if self.queue.empty():
+                        break
+                    # Admission is closed. Use the remaining shutdown budget for
+                    # queued batches, rechecking the deadline before each one.
+                    continue
                 self._wake.wait(0.05 if self._stop.is_set() else 0.25)
                 self._wake.clear()
         except BaseException:
