@@ -15,6 +15,8 @@ from njit_auditor.pdf_models import BBox, PdfDocument, PdfPage, PdfTextLine, tex
 from njit_auditor.rules.pdf_captions import (
     CAPTION_NUMBER_PREFIX_RE,
     CAPTION_START_RE,
+    MIN_CAPTION_BODY_LEN,
+    SAME_MARGIN_TOLERANCE_PT,
     CaptionLine,
     _has_mixed_number_segment,
     _is_caption_continuation_line,
@@ -30,6 +32,12 @@ from njit_auditor.rules.pdf_captions import (
     detect_caption_lines,
     normalize_caption_candidate_text,
     normalize_caption_text,
+)
+from njit_auditor.rules.pdf_table_regions import (
+    TABLE_RULE_EDGE_TOLERANCE_PT,
+    TABLE_RULE_TOP_GAP_PT,
+    _has_columns,
+    aligned_table_rules,
 )
 
 # New association gates, not changes to the existing page-local tolerances.
@@ -80,6 +88,20 @@ class PageCaptionEnd:
 
     lines: tuple[PdfTextLine, ...]
     resolved: bool
+
+
+class _SplitTableTitle(CaptionLine):
+    """A separate label and a complete title bounded by the table's top rule."""
+
+    def __init__(self, label: str, title: CaptionFragment) -> None:
+        self.lines = title.lines
+        body = normalize_caption_text(" ".join(
+            line.text_with_separators or line.text for line in title.lines
+        ))
+        super().__init__(
+            title.page_number, f"{label} {body}", "table", body, "body",
+            title.lines[0].bbox, title_bbox=title.bbox,
+        )
 
 
 class LogicalCaption(CaptionLine):
@@ -223,6 +245,8 @@ def locate_page_caption_end(page: PdfPage, start: CaptionLine) -> PageCaptionEnd
     matching-pitch dependent lines. Plausible but unowned lines never supply
     punctuation.
     """
+    if isinstance(start, _SplitTableTitle):
+        return PageCaptionEnd(start.lines, True)
     rows = sorted(
         ((index, line) for index, block in enumerate(page.text_blocks)
          for line in block.lines if line.text.strip()),
@@ -366,12 +390,15 @@ def _block_run(page: PdfPage, first: PdfTextLine) -> tuple[PdfTextLine, ...]:
     return ()
 
 
-def _uncontested(page: PdfPage, rows: tuple[PdfTextLine, ...]) -> bool:
+def _uncontested(
+    page: PdfPage, rows: tuple[PdfTextLine, ...], *, bottom: float | None = None,
+) -> bool:
     """Parallel/overlapping columns are not a supported reading order."""
     identities = {id(line) for line in rows}
+    limit = rows[-1].bbox.y1 if bottom is None else bottom
     return not any(
         id(line) not in identities
-        and rows[0].bbox.y0 < (line.bbox.y0 + line.bbox.y1) / 2 < rows[-1].bbox.y1
+        and rows[0].bbox.y0 < (line.bbox.y0 + line.bbox.y1) / 2 < limit
         for line in _lines(page)
     )
 
@@ -482,10 +509,94 @@ def _associate(
     ))
 
 
+def _table_top_below(page: PdfPage, label: PdfTextLine) -> BBox | None:
+    """Find an aligned top rule with columns below it and data after the header."""
+    lines = _lines(page)
+    for group in aligned_table_rules(page.horizontal_rules):
+        below = [rule for rule in group if rule.y0 > label.bbox.y1]
+        if len(below) < 3:
+            continue
+        top, separator, bottom = below[0], below[1], below[-1]
+        if abs(top.x0 - label.bbox.x0) > TABLE_RULE_EDGE_TOLERANCE_PT:
+            continue
+        cells = [
+            line for line in lines
+            if top.y0 < line.bbox.y0 < bottom.y0 and top.x0 <= line.bbox.x0 < top.x1
+        ]
+        header = [line for line in cells if line.bbox.y0 < separator.y0]
+        if _has_columns(header) and len(cells) > len(header):
+            return top
+    return None
+
+
+def _split_table_titles(page: PdfPage) -> list[CaptionLine]:
+    """Join a bold label to a regular title only directly above a ruled table."""
+    if len(page.horizontal_rules) < 3 or page.page_rotation or page.is_visually_landscape:
+        return []
+    titles: list[CaptionLine] = []
+    for block in page.text_blocks:
+        if len(block.lines) < 2:
+            continue
+        label, first = block.lines[:2]
+        text = normalize_caption_text(label.text_with_separators or label.text)
+        match = CAPTION_NUMBER_PREFIX_RE.fullmatch(text)
+        if (
+            not match or match["label"].lower() != "table"
+            or _has_mixed_number_segment(match["number"])
+            or not label.spans or not all(span.bold for span in label.spans)
+            or not _horizontal(label) or not _parallel_rows(label, first)
+            or not 0 <= first.bbox.x0 - label.bbox.x1 <= TABLE_RULE_TOP_GAP_PT
+        ):
+            continue
+        # A text block can include the first row of cells. Bound by the
+        # printed rule, even when the final glyph box extends below it.
+        top = _table_top_below(page, label)
+        if top is None:
+            continue
+        rows = tuple(line for line in block.lines[1:] if line.bbox.y0 < top.y0)
+        if not rows or len(rows) > _MAX_LINES or rows[0] is not first:
+            continue
+        if not _uncontested(page, (label, *rows), bottom=top.y0):
+            continue
+        gap = top.y0 - rows[-1].bbox.y1
+        if not -TABLE_RULE_EDGE_TOLERANCE_PT <= gap <= TABLE_RULE_TOP_GAP_PT:
+            continue
+        if any(
+            row.baseline_y is None or row.baseline_y >= top.y0
+            or row.bbox.x1 > top.x1 + TABLE_RULE_EDGE_TOLERANCE_PT
+            or _caption_boundary(row) or not _same_style(first, row)
+            or any(span.bold for span in row.spans)
+            for row in rows
+        ):
+            continue
+        # Wrapped lines return to the label margin. Preserve their actual
+        # coordinates for the case diagnostic and final punctuation target.
+        previous = first.model_copy(update={
+            "bbox": first.bbox.model_copy(update={"x0": label.bbox.x0})
+        })
+        for row in rows[1:]:
+            if (
+                abs(row.bbox.x0 - label.bbox.x0) > SAME_MARGIN_TOLERANCE_PT
+                or not _is_caption_continuation_line(previous, row)
+            ):
+                break
+            previous = row
+        else:
+            candidate = _SplitTableTitle(text, CaptionFragment(page.page_number, rows))
+            body = candidate.caption_body
+            if (
+                len(body) >= MIN_CAPTION_BODY_LEN and not _starts_with_lowercase_word(body)
+                and not _reads_as_prose_sentence(body)
+                and not _reads_as_prose_after_float_reference(body)
+            ):
+                titles.append(candidate)
+    return titles
+
+
 def detect_logical_caption_lines(
     pdf_document: PdfDocument, *, page_captions: list[CaptionLine] | None = None,
 ) -> list[CaptionLine]:
-    """Use legacy captions unless corroborated figure continuity is established."""
+    """Recover table titles and figure continuity with independent layout evidence."""
     captions = detect_caption_lines(pdf_document) if page_captions is None else page_captions
     pages = {p.page_number: p for p in pdf_document.pages}
     recovered: list[CaptionLine] = []
@@ -494,7 +605,10 @@ def detect_logical_caption_lines(
     known = {(c.page_number, str(c.bbox)) for c in captions}
     for page in pdf_document.pages:
         following = pages.get(page.page_number + 1)
-        if following is None or _page_context(page) != "body":
+        if _page_context(page) != "body":
+            continue
+        recovered.extend(_split_table_titles(page))
+        if following is None:
             continue
         for line in _lines(page):
             if (page.page_number, str(line.bbox)) in known:
