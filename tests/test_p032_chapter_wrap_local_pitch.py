@@ -47,3 +47,44 @@ def test_chapter_wrap_abstains_without_local_spacing_reference(tmp_path: Path) -
     path = tmp_path / "toc.pdf"
     _toc(path, chapter_pitch=20.7, with_reference=False)
     assert check_pdf_toc_list_wrapped_spacing(load_pdf_layout(str(path))) == []
+
+
+def _detached_chapter_toc(
+    path: Path, *, pitch: float = 20.7, folio: bool = True, competing: bool = False,
+) -> None:
+    with fitz.open() as pdf:
+        page = pdf.new_page(width=612, height=792)
+        page.insert_text((190, 90), "TABLE OF CONTENTS", fontname="Times-Bold", fontsize=16)
+        page.insert_text((108, 140), "2", fontsize=12)
+        page.insert_text((126, 140), "SYNTHETIC CHAPTER HEADING EXTENDS", fontsize=12)
+        page.insert_text((126, 140 + pitch), "ACROSS TWO LINES", fontsize=12)
+        page.insert_text((520, 140 + pitch), "23", fontsize=12)
+        page.insert_text((150, 400), "2.3.1 Separate subsection entry", fontsize=12)
+        page.insert_text((126, 413.8), "with a short continuation", fontsize=12)
+        if folio:
+            page.insert_text((520, 413.8), "30", fontsize=12)
+        if competing:
+            page.insert_text((520, 400), "29", fontsize=12)
+        pdf.save(path)
+
+
+def test_detached_chapter_number_preserves_title_column_and_local_pitch(tmp_path: Path) -> None:
+    path = tmp_path / "chapter.pdf"
+    _detached_chapter_toc(path)
+    (finding,) = check_pdf_toc_list_wrapped_spacing(load_pdf_layout(str(path)))
+    assert finding.details["entry_kind"] == "toc_level_1"
+    assert finding.details["bbox"].startswith("126.0,")
+    assert len(finding.details["highlight_bboxes"].split(" | ")) == 2
+
+
+def test_detached_reference_wrap_needs_only_a_final_folio(tmp_path: Path) -> None:
+    for folio, competing in ((False, False), (True, True)):
+        path = tmp_path / f"ambiguous-{folio}.pdf"
+        _detached_chapter_toc(path, folio=folio, competing=competing)
+        assert not check_pdf_toc_list_wrapped_spacing(load_pdf_layout(str(path)))
+
+
+def test_detached_chapter_single_pitch_is_compliant(tmp_path: Path) -> None:
+    path = tmp_path / "single.pdf"
+    _detached_chapter_toc(path, pitch=13.8)
+    assert not check_pdf_toc_list_wrapped_spacing(load_pdf_layout(str(path)))

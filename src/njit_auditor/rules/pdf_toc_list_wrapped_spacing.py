@@ -220,19 +220,59 @@ def _classify_entry_kind(page_type: str, cleaned: str) -> str:
     return "unknown"
 
 
-def _is_chapter_title_wrap_pair(first: PdfTextLine, second: PdfTextLine) -> bool:
+def _is_chapter_title_wrap_pair(
+    context: TocPageContext, first: PdfTextLine, second: PdfTextLine,
+) -> bool:
     """Recognize a numbered chapter title whose wrap hangs under its title text."""
     first_text, second_text = _clean_text(first.text), _clean_text(second.text)
     indent = second.bbox.x0 - first.bbox.x0
+    if not CHAPTER_TITLE_RE.match(first_text):
+        return False
+    # Row reassembly preserves the title box for highlights. Recover the
+    # detached chapter number's origin when both title lines share a column.
+    if abs(indent) <= DETACHED_FRAGMENT_ROW_TOLERANCE_PT:
+        number = first_text.split()[0]
+        origins = [
+            line.bbox.x0 for block in context.page.text_blocks for line in block.lines
+            if line.text.strip() == number
+            and abs(line.bbox.y0 - first.bbox.y0) <= DETACHED_FRAGMENT_ROW_TOLERANCE_PT
+            and 0 <= first.bbox.x0 - line.bbox.x1 <= MAX_NUMBER_TO_TITLE_GAP_PT
+        ]
+        if len(origins) == 1:
+            indent = second.bbox.x0 - origins[0]
     return bool(
-        CHAPTER_TITLE_RE.match(first_text)
-        and second_text
+        second_text
         and second_text[0].isupper()
         and second_text.upper() == second_text
         and CHAPTER_WRAP_INDENT_MIN_PT <= indent <= CHAPTER_WRAP_INDENT_MAX_PT
         and not _looks_like_new_entry_start(second_text)
         and not _line_has_page_number(first, first_text)
         and not _line_has_page_number(second, second_text)
+    )
+
+
+def _outdented_subsection_wrap(
+    context: TocPageContext, first: PdfTextLine, second: PdfTextLine,
+) -> bool:
+    """Recognize a lowercase continuation ending at a detached page number."""
+    if (
+        _classify_entry_kind(context.page_type, _clean_text(first.text)) != "toc_level_3"
+        or second.bbox.x0 >= first.bbox.x0
+        or not second.text.lstrip()[:1].islower()
+        or _line_has_page_number(first, _clean_text(first.text))
+        or _looks_like_new_entry_start(_clean_text(second.text))
+    ):
+        return False
+    folios = [
+        line for block in context.page.text_blocks for line in block.lines
+        if line.bbox.x0 >= max(first.bbox.x1, second.bbox.x1)
+        and line.text.strip().isdigit()
+        and first.bbox.y0 - DETACHED_FRAGMENT_ROW_TOLERANCE_PT <= line.bbox.y0
+        <= second.bbox.y0 + DETACHED_FRAGMENT_ROW_TOLERANCE_PT
+    ]
+    return (
+        len(folios) == 1
+        and abs(folios[0].bbox.y0 - second.bbox.y0) <= DETACHED_FRAGMENT_ROW_TOLERANCE_PT
     )
 
 
@@ -245,6 +285,14 @@ def _local_single_wrap_pitch(context: TocPageContext, lines: list[PdfTextLine]) 
         and not _has_intervening_page_number_line(context, first, second)
         and 0 < second.bbox.y0 - first.bbox.y0 <= 1.4 * _estimate_line_height(first, second)
     ]
+    if not pitches:
+        pitches = [
+            second.bbox.y0 - first.bbox.y0
+            for first, second in zip(lines, lines[1:])
+            if 0 < second.bbox.y0 - first.bbox.y0 <= 1.4 * _estimate_line_height(first, second)
+            and _outdented_subsection_wrap(context, first, second)
+            and not _has_intervening_page_number_line(context, first, second)
+        ]
     return median(pitches) if pitches else None
 
 
@@ -448,7 +496,7 @@ def check_pdf_toc_list_wrapped_spacing(pdf_document: PdfDocument) -> list[AuditF
             chapter_wrap = bool(
                 local_pitch is not None
                 and context.page_type == "table_of_contents"
-                and _is_chapter_title_wrap_pair(first, second)
+                and _is_chapter_title_wrap_pair(context, first, second)
             )
             if not (ordinary_wrap or chapter_wrap):
                 continue
