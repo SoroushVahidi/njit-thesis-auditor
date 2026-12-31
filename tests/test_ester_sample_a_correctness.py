@@ -110,6 +110,8 @@ def test_ester_sample_a_problem_finding_baseline() -> None:
 
     The detached level-three heading check also identifies three indented
     openings on two pages. The two openings on the same page share a card.
+    Preserving word boundaries reveals a separate indented continuation
+    after a display on page 45.
 
     P011 dropped from 9 to 1 after the 2026-10-06 outdented reference-label
     exemption: pages 91-98 were "[n]" label columns hanging left of the 1.5 in
@@ -149,6 +151,7 @@ def test_ester_sample_a_problem_finding_baseline() -> None:
         (28, "unexpected_opening_indent"): 1,
         (29, "unexpected_opening_indent"): 1,
         (41, "missing_later_indent"): 1,
+        (45, "unexpected_indent_on_continuation_line"): 1,
     }
     openings = [
         f for f in findings
