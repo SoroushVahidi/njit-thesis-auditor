@@ -2203,7 +2203,7 @@ def _apply_title_case_presentation(
     if finding.rule_id != "P020" or finding.issue_type != "possible_title_capitalization_issue":
         return finding, True
     finding = replace(finding, issue_type_label=_title_case_issue_label(details))
-    if details.get("title_case_changes"):
+    if title_case_comment_and_fix(details) is not None:
         return finding, True
     flagged_word = details.get("flagged_word", "").strip()
     corrected_word = details.get("corrected_word", "").strip()

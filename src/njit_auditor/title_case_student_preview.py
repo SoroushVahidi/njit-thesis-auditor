@@ -5,6 +5,13 @@ from __future__ import annotations
 import re
 from collections.abc import Mapping, MutableSet
 
+from njit_auditor.njit_title_case_words import (
+    ARTICLES,
+    CONJUNCTIONS,
+    MULTIWORD_PREPOSITIONS,
+    SINGLE_WORD_PREPOSITIONS,
+)
+
 _LINE_PREVIEW_MAX = 72
 _BBOX_PARTS = 4
 _BBOX_ROUND_DIGITS = 1
@@ -16,11 +23,64 @@ _UNFINISHED_HEADING_END_RE = re.compile(
 )
 
 
+def _stored_minor_word_advice(details: Mapping[str, str]) -> tuple[str, str] | None:
+    """Older reports may record a single correction without title_case_changes."""
+    if details.get("expected_or_reason") != "minor_word_requires_lowercase":
+        return None
+    issue = details.get("issue_type")
+    if issue == "toc_level_capitalization" and details.get("entry_level") != "2":
+        return None
+    if issue == "possible_title_case_issue" and details.get("caption_type") != "table":
+        return None
+    if issue == "possible_title_capitalization_issue" and details.get("source") not in {
+        "heading", "caption",
+    }:
+        return None
+    if issue not in {
+        "possible_title_capitalization_issue", "possible_title_case_issue",
+        "toc_level_capitalization", "list_of_tables_title_case",
+    }:
+        return None
+
+    word = details.get("flagged_word", "")
+    replacement = details.get("corrected_word", "")
+    if not replacement or word != replacement.capitalize() or not replacement.islower():
+        return None
+    if replacement in ARTICLES or replacement == "an":
+        kind = "an article"
+    elif replacement in CONJUNCTIONS and replacement in SINGLE_WORD_PREPOSITIONS:
+        kind = "a conjunction or preposition"
+    elif replacement in CONJUNCTIONS:
+        kind = "a conjunction"
+    elif replacement in SINGLE_WORD_PREPOSITIONS:
+        kind = "a preposition"
+    else:
+        # A component such as "means" can be a major word on its own.
+        preview = " ".join(details.get("line_preview", "").split())
+        if not any(
+            word in match[0].split()
+            for phrase in MULTIWORD_PREPOSITIONS
+            if replacement in phrase.split()
+            for match in re.finditer(r"\b" + re.escape(phrase) + r"\b", preview, re.IGNORECASE)
+        ):
+            return None
+        kind = "part of a preposition"
+
+    comment = f"“{word}” functions as {kind} here and should be lowercase."
+    fix = f"Change “{word}” to “{replacement}”."
+    if issue == "possible_title_capitalization_issue" and details.get("corrected_title_preview"):
+        fix = p020_short_suggested_fix(
+            word, replacement, details.get("line_preview", ""),
+            source=details.get("source", ""), corrected_preview=details["corrected_title_preview"],
+        )
+    return comment, fix
+
+
 def title_case_comment_and_fix(details: Mapping[str, str]) -> tuple[str, str] | None:
     """Use the same word-specific diagnosis in web, PDF, and text reports."""
     changes = details.get("title_case_changes", "")
     if not changes:
-        return None
+        return _stored_minor_word_advice(details)
     subject = details["title_case_subject"]
     context = details["title_case_context"]
     corrected = details.get("title_case_corrected", "")
