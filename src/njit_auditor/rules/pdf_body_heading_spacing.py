@@ -1,9 +1,9 @@
 """Detect supported spacing defects at numbered body headings (P023).
 
 Ester's reviewed body heading and the P023 multi-line-title exception establish
-the spacing requirement.  A wide first title line, matching bold continuation,
-and the page's own double-spaced prose pitch are all required.  Ambiguous pairs
-are left for manual review.
+the spacing requirement. Identify a wrap by its geometry or by the entire
+numbered title and folio in the contents. Require matching bold lines and
+double-spaced prose pitch. Ambiguous pairs are left for manual review.
 
 F05 separately establishes that level-three headings have no blank line above
 them. Evaluate the preceding gap only where the surrounding prose establishes
@@ -30,6 +30,7 @@ from njit_auditor.rules.pdf_body_spacing import (
 from njit_auditor.rules.pdf_heading_levels import _is_qualified_heading
 from njit_auditor.rules.pdf_headings import find_body_start_page
 from njit_auditor.rules.pdf_references_citations_structural import references_section_page_numbers
+from njit_auditor.rules.pdf_toc_alignment import detect_toc_like_pages
 
 # Level 2 and 3 are stand-alone bold headings.  Level 4 is run-in and Level 5
 # is italic. Only measure a level-four wrap with a visible transition to prose.
@@ -233,14 +234,35 @@ def _chapter_title(label: _Row, anchor: _Row, following: _Row) -> PdfTextLine | 
     return anchor.lines[0]
 
 
+def _contents_titles(pdf_doc: PdfDocument, body_start: int) -> dict[str, set[str]]:
+    """Index complete numbered entries ending in leaders and an Arabic folio."""
+    titles: dict[str, set[str]] = {}
+    for context in detect_toc_like_pages(pdf_doc):
+        if context.page_type != "table_of_contents" or context.page.page_number >= body_start:
+            continue
+        previous = ""
+        for row in _rows(context.page):
+            text = "".join(row.text.split()).casefold()
+            match = re.fullmatch(r"(.+?)\.{2,}([1-9]\d*)", text)
+            if match is None:
+                previous = text
+                continue
+            for entry in (match[1], previous + match[1]):
+                if entry[0].isdigit():
+                    titles.setdefault(match[2], set()).add(entry)
+            previous = ""
+    return titles
+
+
 def _continuation_matches(
     anchor: _Row, title: PdfTextLine, next_row: _Row, *, centered: bool = False,
+    listed: bool = False,
 ) -> bool:
     if (len(next_row.lines) != 1 or _NUMBERED_HEADING.match(next_row.text)
             or _CAPTION_START.match(next_row.text)):
         return False
     following = next_row.lines[0]
-    if not _bold(following) or len(next_row.text) < 5:
+    if not _bold(following) or (not listed and len(next_row.text) < 5):
         return False
     title_font = _font(title)
     if title_font is None or title_font != _font(following):
@@ -251,7 +273,7 @@ def _continuation_matches(
     # of the row indent, and abstain from uncertain hanging indents.
     if not centered and abs(following.bbox.x0 - title.bbox.x0) > 0.35 * size:
         return False
-    if following.bbox.x1 > anchor.bbox.x1 + size:
+    if not listed and following.bbox.x1 > anchor.bbox.x1 + size:
         return False
     return True
 
@@ -445,6 +467,7 @@ def check_pdf_body_heading_spacing(pdf_doc: PdfDocument) -> list[AuditFinding]:
     if body_start is None:
         return []
     reference_pages = references_section_page_numbers(pdf_doc)
+    contents = _contents_titles(pdf_doc, body_start)
     findings: list[AuditFinding] = []
     for page in pdf_doc.pages:
         if page.page_number < body_start or page.page_number in reference_pages:
@@ -457,8 +480,11 @@ def check_pdf_body_heading_spacing(pdf_doc: PdfDocument) -> list[AuditFinding]:
         if metrics is None:
             continue
         prose_pitch, prose_size, prose_right = metrics
+        folio = str(page.page_number - body_start + 1)
+        entries = contents.get(folio) if folio in (rows[0].text, rows[-1].text) else None
         for index, (anchor, following) in enumerate(zip(rows, rows[1:])):
             title = _title_line(anchor) or _justified_title(anchor)
+            prefix = ""
             # In a centered level-two heading the number occupies its own
             # column. Only the text column sets the center of the wrap.
             centered = (
@@ -469,12 +495,22 @@ def check_pdf_body_heading_spacing(pdf_doc: PdfDocument) -> list[AuditFinding]:
             if title is None and index:
                 title = _chapter_title(rows[index - 1], anchor, following)
                 centered = title is not None
+                if centered:
+                    prefix = rows[index - 1].text.removeprefix("CHAPTER")
             last = _level_four_wrap(anchor, following) if title is None else None
             if last is not None:
                 title = anchor.lines[0]
                 following = _Row((last,), last.bbox)
-            if title is None or not _continuation_matches(
-                anchor, title, following, centered=centered,
+            if title is None:
+                continue
+            # An exact entry establishes which words form a single title
+            # independently of the inferred wrap's width and word length.
+            listed = (
+                entries is not None and last is None and any(c.isalpha() for c in following.text)
+                and "".join((prefix + anchor.text + following.text).split()).casefold() in entries
+            )
+            if not _continuation_matches(
+                anchor, title, following, centered=centered, listed=listed,
             ):
                 continue
             font = _font(title)
@@ -482,10 +518,10 @@ def check_pdf_body_heading_spacing(pdf_doc: PdfDocument) -> list[AuditFinding]:
                 continue
             size = font[1]
             pitch = following.bbox.y0 - title.bbox.y0
-            # The first title line must reach the body text's right edge: a
+            # An inferred first line must reach the body text's right edge: a
             # short heading followed by a subtitle or separate heading is
             # otherwise indistinguishable from a wrap at this wide gap.
-            if abs(title.bbox.x1 - prose_right) > 1.5 * size:
+            if not listed and abs(title.bbox.x1 - prose_right) > 1.5 * size:
                 continue
             if not (1.7 * size <= pitch <= 2.5 * size):
                 continue

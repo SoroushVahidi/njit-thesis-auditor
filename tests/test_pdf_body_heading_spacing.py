@@ -417,3 +417,68 @@ def test_level_four_wrap_requires_period_and_transition_to_regular_prose() -> No
     assert not check_pdf_body_heading_spacing(_run_in_wrap(pitch=14))
     assert not check_pdf_body_heading_spacing(_run_in_wrap(ending="without a period"))
     assert not check_pdf_body_heading_spacing(_run_in_wrap(prose_bold=True))
+
+
+def _with_contents(
+    doc: PdfDocument, first: str, last: str,
+    *, folio: str = "1", heading: str = "TABLE OF CONTENTS",
+) -> PdfDocument:
+    body = doc.pages[0]
+    body.page_number = 2
+    body.text_blocks.append(_block(_line("1", 320, 328, 750, bold=False)))
+    doc.pages.insert(0, PdfPage(
+        page_number=1, width=612, height=792,
+        text_blocks=[
+            _block(_line(heading, 210, 438, 70)),
+            _block(_line(first, 108, 510, 150, bold=False)),
+            _block(_line(f"{last} ........ {folio}", 149, 540, 164, bold=False)),
+        ],
+    ))
+    return doc
+
+
+_CHAPTER_ENTRY = "3 MEASURING THE PERFORMANCE OF SYNTHETIC SYSTEMS"
+_CHAPTER_END = "UNDER VARYING CONDITIONS"
+
+
+def test_contents_identifies_balanced_chapter_lines_at_printed_folio() -> None:
+    doc = _with_contents(_chapter_wrap(right=490), _CHAPTER_ENTRY, _CHAPTER_END)
+    (finding,) = check_pdf_body_heading_spacing(doc)
+    assert finding.page == 2
+    assert finding.details["bbox"] == "158.0,110.0,490.0,146.0"
+    assert finding.details["heading_pitch_pt"] == "24.0"
+
+
+@pytest.mark.parametrize("doc", [
+    _with_contents(_chapter_wrap(right=490), _CHAPTER_ENTRY, _CHAPTER_END, folio="2"),
+    _with_contents(_chapter_wrap(right=490), _CHAPTER_ENTRY, _CHAPTER_END + " ELSEWHERE"),
+    _with_contents(_chapter_wrap(right=490), "4 " + _CHAPTER_ENTRY[2:], _CHAPTER_END),
+    _with_contents(_chapter_wrap(right=490), _CHAPTER_ENTRY, _CHAPTER_END,
+                   heading="LIST OF TABLES"),
+    _with_contents(_chapter_wrap(right=490, pitch=14), _CHAPTER_ENTRY, _CHAPTER_END),
+    _with_contents(_chapter_wrap(right=490, offset=12), _CHAPTER_ENTRY, _CHAPTER_END),
+])
+def test_contents_requires_exact_entry_and_matching_layout(doc: PdfDocument) -> None:
+    assert not check_pdf_body_heading_spacing(doc)
+
+
+def test_contents_confirms_short_terminal_word_of_numbered_heading() -> None:
+    title = "2.3.5 Synthetic heading extends across the page edge"
+    doc = _document(continuation="case")
+    assert not check_pdf_body_heading_spacing(doc)
+    (finding,) = check_pdf_body_heading_spacing(_with_contents(doc, title, "case"))
+    assert finding.details["bbox"] == "149.0,110.0,540.0,146.0"
+    for change in ({"pitch": 14}, {"second_bold": False}, {"second_x": 165}):
+        other = _document(continuation="case", **change)
+        assert not check_pdf_body_heading_spacing(_with_contents(other, title, "case"))
+
+
+def test_longer_second_chapter_line_requires_full_entry_and_printed_folio() -> None:
+    doc = _chapter_wrap(right=490)
+    doc.pages[0].text_blocks[2] = _block(_line(_CHAPTER_END, 130, 518, 134))
+    assert not check_pdf_body_heading_spacing(doc)
+    _with_contents(doc, _CHAPTER_ENTRY, _CHAPTER_END)
+    (finding,) = check_pdf_body_heading_spacing(doc)
+    assert finding.details["bbox"] == "130.0,110.0,518.0,146.0"
+    doc.pages[1].text_blocks.pop()
+    assert not check_pdf_body_heading_spacing(doc)
