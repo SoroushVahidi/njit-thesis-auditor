@@ -64,3 +64,27 @@ def test_later_boundary_and_separate_flush_paragraph(tmp_path: Path) -> None:
     finding, = _check(tmp_path, first=108, later=108, break_y=220)
     assert finding.details["source_q_rule_id"] == "Q045"
     assert float(finding.details["bbox"].split(",")[0]) == pytest.approx(108)
+
+
+@pytest.mark.parametrize("later", [108, 144])
+def test_uniform_wide_pitch_keeps_wraps_and_real_break(tmp_path: Path, later: int) -> None:
+    path = tmp_path / "wide.pdf"
+    with pymupdf.open() as doc:
+        page = doc.new_page(width=612, height=792)
+        page.insert_text((235, 90), "ACKNOWLEDGMENTS", fontname="Times-Bold")
+        for index, (x, text) in enumerate([
+            (108, "I appreciate the steady efforts of the"),
+            (108, "Regional Science Foundation and the"),
+            (108, "other sponsors of this project."),
+            (later, "I also appreciate the assistance of"),
+            (108, "the technicians in our laboratory."),
+        ]):
+            page.insert_text((x, 120 + 32.0 * index), text, fontname="Times-Roman", fontsize=12)
+        doc.save(path)
+    findings = check_pdf_acknowledgements_indentation(load_pdf_layout(str(path)))
+    if later == 108:
+        finding, = findings
+        assert finding.details["source_q_rule_id"] == "Q045"
+        assert finding.details["paragraph_index"] == "1"
+    else:
+        assert not findings

@@ -11,6 +11,8 @@ Organization checks use explicitly named groups; personal details are never repo
 from __future__ import annotations
 
 import re
+from collections import Counter
+from itertools import pairwise
 
 from njit_auditor.models import AuditFinding, Severity
 from njit_auditor.pdf_models import PdfDocument, PdfPage, PdfTextLine, format_bbox_detail
@@ -80,21 +82,34 @@ def _group_paragraphs(lines: list[PdfTextLine]) -> list[list[PdfTextLine]]:
         return []
     groups: list[list[PdfTextLine]] = [[lines[0]]]
     left = min(line.bbox.x0 for line in lines)
+    pitches = Counter(round(b.bbox.y0 - a.bbox.y0, 1) for a, b in pairwise(lines))
+    most_frequent = max(pitches.values(), default=0)
     for index, line in enumerate(lines[1:], 1):
         previous = lines[index - 1]
         gap = line.bbox.y0 - previous.bbox.y1
         # A uniform baseline pitch can hide a paragraph break. Require a
         # completed line, a first-line indent and a return to the text column.
+        completed = previous.text.rstrip().rstrip("\"'”’)]").endswith((".", "!", "?"))
         restart = (
             gap >= 0
             and previous.bbox.x0 - left < INDENT_THRESHOLD_PT
-            and previous.text.rstrip().endswith((".", "!", "?"))
+            and completed
             and line.bbox.x0 - left >= INDENT_THRESHOLD_PT
             and index + 1 < len(lines)
             and lines[index + 1].bbox.y0 >= line.bbox.y1
             and lines[index + 1].bbox.x0 - left < INDENT_THRESHOLD_PT
         )
-        if gap <= MAX_PARA_GAP_PT and not restart:
+        # Double spacing can also exceed the gap limit on *every* row.
+        # A repeated baseline step into a flush wrap of an unfinished
+        # sentence is evidence of continuity, even before a proper noun.
+        pitch = round(line.bbox.y0 - previous.bbox.y0, 1)
+        wrap = (
+            not completed
+            and line.bbox.x0 - left < INDENT_THRESHOLD_PT
+            and pitches[pitch] > 1
+            and pitches[pitch] == most_frequent
+        )
+        if (gap <= MAX_PARA_GAP_PT and not restart) or wrap:
             groups[-1].append(line)
         else:
             groups.append([line])
