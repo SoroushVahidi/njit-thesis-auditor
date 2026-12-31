@@ -766,6 +766,65 @@ def _paragraph_inside_ruled_table(
     )
 
 
+def _split_level_three_openings(
+    page: PdfPage, tables: tuple[BBox, ...],
+) -> list[PdfTextLine]:
+    """Find opening indents even when paragraph grouping absorbed the heading."""
+    from njit_auditor.rules.pdf_body_spacing import _group_into_rows
+
+    def bold(row: list[PdfTextLine]) -> bool:
+        return all(line.spans and all(span.bold for span in line.spans) for line in row)
+
+    rows = _group_into_rows([line for block in page.text_blocks for line in block.lines])
+    openings = []
+    for i, row in enumerate(rows):
+        if len(row) < 2 or not bold(row):
+            continue
+        number, *title = sorted(row, key=first_text_x)
+        if (
+            not re.fullmatch(r"\d+\.\d+\.\d+", number.text.strip())
+            or title[0].bbox.x0 <= number.bbox.x1
+            or not any(ch.isalpha() for line in title for ch in line.text)
+        ):
+            continue
+        end = i
+        if i + 1 < len(rows) and bold(rows[i + 1]):
+            wrap = min(rows[i + 1], key=first_text_x)
+            if (abs(wrap.bbox.x0 - title[0].bbox.x0) > SAME_ROW_Y_TOLERANCE_PT
+                    or wrap.bbox.y0 - title[0].bbox.y1 > MAX_PARAGRAPH_GAP_PT):
+                continue
+            end += 1
+        following = rows[end + 1:end + 4]
+        if len(following) != 3 or any(len(group) != 1 for group in following):
+            continue
+        paragraph = [group[0] for group in following]
+        first = paragraph[0]
+        previous_bottom = max(line.bbox.y1 for line in rows[end])
+        if any(
+            not _is_usable_paragraph_line(line) or not line.spans
+            or any(span.bold for span in line.spans)
+            or not 0 <= line.bbox.y0 - bottom <= MAX_PARAGRAPH_GAP_PT
+            for line, bottom in zip(
+                paragraph, (previous_bottom, first.bbox.y1, paragraph[1].bbox.y1), strict=True
+            )
+        ):
+            continue
+        if (
+            not first.text.strip()[:1].isupper()
+            or any(abs(line.bbox.x0 - number.bbox.x0) > SAME_ROW_Y_TOLERANCE_PT
+                   for line in paragraph[1:])
+            or _paragraph_is_low_confidence(paragraph)
+            or _paragraph_indent_pt(paragraph) < STRONG_INDENT_THRESHOLD_PT
+            or _paragraph_is_algorithm_or_code_like(paragraph)
+            or _paragraph_inside_ruled_table(paragraph, tables)
+            or any(graphic.bbox.y0 <= first.bbox.y0 <= graphic.bbox.y1
+                   for graphic in page.vector_graphics)
+        ):
+            continue
+        openings.append(first)
+    return openings
+
+
 def check_pdf_indentation(pdf_document: PdfDocument) -> list[AuditFinding]:
     """Emit P015 indentation warnings for body-text paragraph layout.
 
@@ -988,6 +1047,25 @@ def check_pdf_indentation(pdf_document: PdfDocument) -> list[AuditFinding]:
                         if indent_pt < existing_indent:
                             page_issue_findings["missing_later_indent"] = current
 
+        if "unexpected_opening_indent" not in page_issue_findings:
+            openings = _split_level_three_openings(page, tables)
+            if openings:
+                boxes = [format_bbox_detail(line.bbox) for line in openings]
+                page_issue_findings["unexpected_opening_indent"] = AuditFinding(
+                    rule_id="P015", severity=Severity.WARNING, page=page.page_number,
+                    message="Opening paragraphs after level-three headings should be flush left.",
+                    details={
+                        "page_number": str(page.page_number),
+                        "issue_type": "unexpected_opening_indent",
+                        "expected": "flush_left_opening_paragraph",
+                        "bbox": boxes[0],
+                        "highlight_bboxes": " | ".join(boxes),
+                        "confidence": "high",
+                        "suggested_fix": (
+                            "Remove the first-line indent from each highlighted opening paragraph."
+                        ),
+                    },
+                )
         if page_issue_findings and MAX_FINDINGS_PER_PAGE_ISSUE >= 1:
             findings.extend(page_issue_findings.values())
 
