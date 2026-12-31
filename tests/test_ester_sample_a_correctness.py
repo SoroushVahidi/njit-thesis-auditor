@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections import Counter
 from pathlib import Path
 
-import fitz
+import pymupdf
 
 from njit_auditor.audit_runner import run_pdf_audit_full
 from njit_auditor.models import AuditFinding, Severity
@@ -19,7 +19,7 @@ from njit_auditor.web_samples import get_builtin_sample
 def _make_concatenated_heading_pdf(tmp_path: Path, heading_line: str) -> Path:
     """Minimal PDF whose text layer has a concatenated front-matter heading line."""
     pdf_path = tmp_path / "concat_heading.pdf"
-    doc = fitz.open()
+    doc = pymupdf.open()
     page = doc.new_page(width=612, height=792)
     page.insert_text((108, 90), heading_line, fontsize=12)
     page.insert_text((108, 120), "Placeholder synthetic body line.", fontsize=12)
@@ -102,7 +102,7 @@ def test_ester_sample_a_problem_finding_baseline() -> None:
     suppressed by the focused R011 Ester-regression reconciliation. See
     docs/status/p011_r011_ester_9_2pt_boundary_resolution_20260831.md.
 
-    P015 had one finding under the 2026-09 R015 paragraph-boundary follow-up: a later
+    The 2026-09 R015 paragraph-boundary follow-up retained one P015 card. A later
     bold run-in paragraph start is now eligible for missing-indent reporting
     instead of being heading-exempt. This mirrors Ester's Youra page-101
     correction: report the true paragraph-start line, not the following
@@ -147,12 +147,16 @@ def test_ester_sample_a_problem_finding_baseline() -> None:
     assert by_rule["P028"] == 0
     assert by_rule["P044"] == 0
     assert by_rule["P027"] == 0
-    assert Counter((f.page, f.issue_type) for f in problem if f.rule_id == "P015") == {
-        (28, "unexpected_opening_indent"): 1,
-        (29, "unexpected_opening_indent"): 1,
-        (41, "missing_later_indent"): 1,
-        (45, "unexpected_indent_on_continuation_line"): 1,
-    }
+    # Pin the original run-in and the independently verified corrections.
+    # Exact equality excludes the old page-77 continuation false positive.
+    assert Counter(
+        (f.page, f.issue_type, f.has_highlight) for f in problem if f.rule_id == "P015"
+    ) == Counter({
+        (28, "unexpected_opening_indent", True): 1,
+        (29, "unexpected_opening_indent", True): 1,
+        (41, "missing_later_indent", True): 1,
+        (45, "unexpected_indent_on_continuation_line", True): 1,
+    })
     openings = [
         f for f in findings
         if f.rule_id == "P015" and f.details["issue_type"] == "unexpected_opening_indent"
