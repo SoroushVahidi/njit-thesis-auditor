@@ -6,7 +6,7 @@ and infers expected capitalization/punctuation style from NJIT guidelines.
 NJIT expectations (Titles Examples Level 1 to 5.docx):
   Level 1: ALL CAPS, bold, centered  — P014 covers named front-matter; P027 covers body chapters.
   Level 2: Title Case, bold          — supplementary to P020 (adds coverage for non-bold PDFs).
-  Level 3: Sentence case, bold       — flagged when title-case-like (≥2 non-first caps words).
+  Level 3: Sentence case, bold       — title-case-like or an exact, corroborated TOC correction.
   Level 4: Sentence case, period, with body text starting on the same line.
   Level 5: Sentence case, period, italic — same checks; italic detection is unreliable.
 
@@ -616,6 +616,7 @@ def _check_line(
     block_lines: list[PdfTextLine],
     index: int,
     proper_nouns: frozenset[str] = frozenset(),
+    *, listed_case: bool = False,
 ) -> list[AuditFinding]:
     line = block_lines[index]
     if _in_margin_zone(line, page.height):
@@ -712,7 +713,9 @@ def _check_line(
 
         else:  # level 3, 4, 5
             q_rule = "Q051" if level == 3 else ""
-            if _looks_like_title_case_violation(heading_text, proper_nouns):
+            if _looks_like_title_case_violation(heading_text, proper_nouns) or (
+                level == 3 and listed_case and last_line is line and _all_letters_bold(line)
+            ):
                 example = _sentence_case_example(number_prefix, heading_text, proper_nouns)
                 original = f"{number_prefix} {heading_text}"
                 if example:
@@ -928,15 +931,29 @@ def _level_four_run_in_layout(
     return results
 
 
-def _listed_sections(pdf_doc: PdfDocument) -> dict[int, set[str]]:
-    """Match a complete contents entry and its folio to a body page."""
-    from njit_auditor.rules.pdf_toc_alignment import detect_toc_like_pages, extract_toc_entry_lines
+def _listed_sections(
+    pdf_doc: PdfDocument, proper_nouns: frozenset[str],
+) -> tuple[dict[int, set[str]], dict[int, set[str]]]:
+    """Index listed sections and exact two-word P024 corrections by body page."""
+    from njit_auditor.rules.pdf_toc_alignment import (
+        detect_toc_like_pages,
+        extract_toc_entry_lines,
+        extract_toc_logical_entry_lines,
+    )
+    from njit_auditor.rules.pdf_toc_list_formatting import (
+        _check_toc_page,
+        _clean_entry_text,
+        _prose_case_counts,
+    )
 
     start = find_body_start_page(pdf_doc)
     if start is None:
-        return {}
+        return {}, {}
     titles: dict[int, set[str]] = {}
-    for context in detect_toc_like_pages(pdf_doc):
+    corrections: dict[int, set[str]] = {}
+    counts = None
+    contexts = detect_toc_like_pages(pdf_doc)
+    for context in contexts:
         if context.page_type != "table_of_contents" or context.page.page_number >= start:
             continue
         for entry in extract_toc_entry_lines(context):
@@ -946,7 +963,33 @@ def _listed_sections(pdf_doc: PdfDocument) -> dict[int, set[str]]:
             text = "".join(entry.cleaned_text.split()).removesuffix(folio).rstrip(".")
             if ":" in text or _L3_RE.match(entry.cleaned_text):
                 titles.setdefault(start + int(folio) - 1, set()).add(text.casefold())
-    return titles
+
+        # A two-word heading cannot independently exhibit two noninitial
+        # capitals. Require the existing TOC check, including prose usage,
+        # ambiguity and page-column checks. Keep case and word boundaries.
+        entries = extract_toc_logical_entry_lines(context)
+        candidates: dict[int, tuple[int, str]] = {}
+        for index, entry in enumerate(entries):
+            folio = entry.page_number_token
+            title = _clean_entry_text(entry)
+            match = _L3_RE.fullmatch(title)
+            if (
+                match and re.fullmatch(r"[A-Za-z]+ [A-Z][a-z]+", match[2])
+                and folio and re.fullmatch(r"[1-9]\d{0,3}", folio)
+            ):
+                candidates[index] = (start + int(folio) - 1, title)
+        if not candidates:
+            continue
+        if counts is None:
+            counts = _prose_case_counts(pdf_doc, {c.page.page_number for c in contexts})
+        for issue in _check_toc_page(context, entries, proper_nouns, counts):
+            if issue.details.get("entry_level") != "3":
+                continue
+            candidate = candidates.get(int(issue.details["entry_index"]))
+            if candidate:
+                page_number, title = candidate
+                corrections.setdefault(page_number, set()).add(title)
+    return titles, corrections
 
 
 def _listed_terminal_period(
@@ -1038,7 +1081,7 @@ def check_pdf_heading_level_styles(pdf_doc: PdfDocument) -> list[AuditFinding]:
     """
     findings: list[AuditFinding] = []
     proper_nouns = _document_proper_nouns(pdf_doc)
-    listed = _listed_sections(pdf_doc)
+    listed, corrections = _listed_sections(pdf_doc, proper_nouns)
     for page in pdf_doc.pages:
         if _page_has_any_heading(page, _SKIP_HEADINGS):
             continue
@@ -1054,8 +1097,10 @@ def check_pdf_heading_level_styles(pdf_doc: PdfDocument) -> list[AuditFinding]:
             findings.extend(_wrapped_chapter_alignment(page, ordered))
             findings.extend(_level_four_run_in_layout(pdf_doc, page, ordered))
         merged = _split_number_headings(page)
+        unique = {}
         if page.page_number in listed:
-            for line in _split_number_headings(page, require_unique_title=True).values():
+            unique = _split_number_headings(page, require_unique_title=True)
+            for line in unique.values():
                 period = _listed_terminal_period(pdf_doc, page, line, listed[page.page_number])
                 if period is not None:
                     findings.append(period)
@@ -1064,8 +1109,17 @@ def check_pdf_heading_level_styles(pdf_doc: PdfDocument) -> list[AuditFinding]:
                     findings.append(issue)
         for block in page.text_blocks:
             lines = [merged.get(id(line), line) for line in block.lines]
-            for index in range(len(lines)):
-                findings.extend(_check_line(page, lines, index, proper_nouns))
+            for index, line in enumerate(lines):
+                key = id(block.lines[index])
+                listed_case = (
+                    page.page_number in corrections
+                    and not (page.page_rotation or page.is_visually_landscape)
+                    and (key not in merged or key in unique)
+                    and " ".join(line.text.split()) in corrections[page.page_number]
+                )
+                findings.extend(_check_line(
+                    page, lines, index, proper_nouns, listed_case=listed_case,
+                ))
     findings.extend(_single_run_subtitles(pdf_doc, proper_nouns))
     return findings
 
