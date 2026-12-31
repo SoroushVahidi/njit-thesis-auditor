@@ -104,6 +104,16 @@ def _display_title(core: str) -> str:
     return core[:1].upper() + core[1:] if core else core
 
 
+def _repeat_advice(display: str, numbers: str) -> str:
+    action = "by topic only if unclear. Keep the chapter structure."
+    advice = f"Qualify “{display}” ({numbers}) {action}"
+    # Stay within report_outputs.MAX_DETAIL_TEXT_LEN. A long list belongs
+    # in section_numbers, where it cannot displace the review condition.
+    if len(advice) > 120:
+        return f"Qualify repeated “{display}” headings {action}"
+    return advice
+
+
 def _union_bbox(boxes: list[BBox]) -> BBox:
     return BBox(
         x0=min(b.x0 for b in boxes),
@@ -246,13 +256,7 @@ def _repeated_generic_findings(
                     ),
                     "triage_tier": "review",
                     "confidence": "medium",
-                    "suggested_fix": (
-                        f"Review the repeated “{display}” TOC headings"
-                        f" ({number_list}). Qualify each with the chapter topic "
-                        "or another distinctive title if readers cannot tell them apart. "
-                        "Do not remove legitimate chapter structure; improve the "
-                        "heading labels in the TOC."
-                    ),
+                    "suggested_fix": _repeat_advice(display, number_list),
                     "affected_entry_preview": sanitize_toc_list_entry_preview(display),
                 },
             )
