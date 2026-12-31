@@ -833,6 +833,27 @@ def _has_same_baseline_run_in_body(page: PdfPage, line: PdfTextLine) -> bool:
     return False
 
 
+def _split_level_two_title(line: PdfTextLine, lines: list[PdfTextLine]) -> str | None:
+    """Restore source spaces only for a confirmed same-row Level 2 title."""
+    if not line.text_with_separators or _spans_bold_reason(line) is None:
+        return None
+    # Whitespace-only spans can leave the entire title as one token.
+    # Require agreement with the printed word gaps and an independent
+    # two-part number. Leave geometry-only reconstructions unchanged.
+    title = normalize_title_text(line.text_with_separators)
+    if title != normalize_title_text(join_content_span_texts(line.spans)):
+        return None
+    for number in lines:
+        if (
+            0 <= line.bbox.x0 - number.bbox.x1 <= 2 * line.bbox.height
+            and (number.baseline_y or number.bbox.y0) == (line.baseline_y or line.bbox.y0)
+            and _LEVEL2_NUMBER_ONLY_RE.fullmatch(number.text.strip())
+            and _spans_bold_reason(number) is not None
+        ):
+            return title
+    return None
+
+
 def detect_pdf_title_like_lines(pdf_document: PdfDocument) -> list[TitleLikeLine]:
     """
     Detect title-like lines for NJIT title-case checking.
@@ -992,6 +1013,8 @@ def detect_pdf_title_like_lines(pdf_document: PdfDocument) -> list[TitleLikeLine
                     _is_same_line_level2_heading(clean)
                     or prev_numbered_heading_level == 2
                 ):
+                    if prev_numbered_heading_level == 2 and " " not in clean:
+                        clean = _split_level_two_title(line, all_lines) or clean
                     wrapped, last_line = _gather_wrapped_heading(block.lines, line_index, clean)
                     results.append(
                         TitleLikeLine(
