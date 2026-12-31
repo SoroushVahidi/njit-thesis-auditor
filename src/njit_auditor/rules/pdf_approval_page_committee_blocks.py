@@ -298,6 +298,67 @@ _MEMBER_FIELD_RE = re.compile(
 )
 
 
+_US_POSTAL_CODES = frozenset(
+    "AL AK AZ AR CA CO CT DE FL GA HI ID IL IN IA KS KY LA ME MD MA MI MN MS MO MT "
+    "NE NV NH NJ NM NY NC ND OH OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY DC".split()
+)
+
+
+def _affiliation_city_reviews(page: PdfPage) -> list[AuditFinding]:
+    """Check for an institution followed directly by a state, without a city."""
+    lines = sorted(
+        (line for block in page.text_blocks for line in block.lines if line.text.strip()),
+        key=lambda line: (line.bbox.y0, line.bbox.x0),
+    )
+    # Whitespace-only runs can separate the words in both roles and institutions.
+    text = [" ".join((line.text_with_separators or line.text).split()) for line in lines]
+    starts = [i for i, value in enumerate(text) if _is_role_label_line(value)]
+    if len(starts) < _MIN_ROLE_LABELS or _mostly_single_token_noise(text):
+        return []
+    findings: list[AuditFinding] = []
+    for start, stop in zip(starts, starts[1:] + [len(lines)], strict=True):
+        if _advisor_role_present([text[start]]) or not re.search(
+            r"\bcommittee member\b", text[start], re.I
+        ):
+            continue
+        # A wrapped location or a separate field makes the city indeterminate.
+        content = [
+            i for i in range(start + 1, stop)
+            if text[i].casefold() != "date" and not _is_signature_label(text[i])
+        ]
+        if len(content) != 1:
+            continue
+        index = content[0]
+        parts = [part.strip() for part in text[index].split(",")]
+        if len(parts) != 3:
+            continue
+        position, institution, state = parts
+        if (
+            state not in _US_POSTAL_CODES
+            or not re.search(r"\bprofessor\b", position, re.I)
+            or not re.fullmatch(r"(?:[A-Z][\w’'-]* )+(?:Institute|University|College)", institution)
+            or re.search(r"\b(?:NJIT|New Jersey Institute of Technology)\b", text[index], re.I)
+        ):
+            continue
+        line = lines[index]
+        spans = [span for span in line.spans if span.text.strip()]
+        target = spans[-1].bbox if spans and spans[-1].text.strip() == state else line.bbox
+        findings.append(AuditFinding(
+            rule_id=_RULE_ID, severity=Severity.WARNING, page=page.page_number,
+            message="Check the city for this committee affiliation.",
+            details={
+                "issue_type": "approval_page_affiliation_city_review",
+                "triage_tier": "review",
+                "bbox": format_bbox_detail(target),
+                "suggested_fix": (
+                    "Check the approved roster. For an outside institution, put its "
+                    "city and state on the next line."
+                ),
+            },
+        ))
+    return findings
+
+
 def _member_fields(
     lines: list[PdfTextLine], role: PdfTextLine
 ) -> list[tuple[PdfTextLine, str, str]]:
@@ -635,12 +696,13 @@ def check_pdf_approval_page_committee_blocks(pdf_document: PdfDocument) -> list[
     if len(body_lines) < _MIN_BODY_LINES:
         return []
 
+    city_reviews = _affiliation_city_reviews(page) if detected_via == "heading_gate" else []
     # Compare printed rows on restored words with their own role and noise checks.
     rows = _printed_member_rows(page)
     order_reviews = _printed_rank_review(page, rows) + _printed_affiliation_review(page, rows)
     role_label_count = sum(1 for line in body_lines if _is_role_label_line(line))
     if _mostly_single_token_noise(body_lines) or role_label_count < _MIN_ROLE_LABELS:
-        return order_reviews
+        return order_reviews + city_reviews
 
     advisor_label_present = _advisor_role_present(body_lines)
     date_label_count = sum(1 for line in body_lines if _is_date_label(line))
@@ -697,4 +759,4 @@ def check_pdf_approval_page_committee_blocks(pdf_document: PdfDocument) -> list[
             )
         )
 
-    return findings + order_reviews
+    return findings + order_reviews + city_reviews

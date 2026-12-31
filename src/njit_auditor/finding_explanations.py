@@ -1000,6 +1000,10 @@ _EXPLANATION_TEMPLATES: dict[tuple[str, str], str] = {
         "The affiliation ends with the university name. Check the approved roster. "
         "For an external university, include the city and state or applicable region."
     ),
+    ("P068", "approval_page_affiliation_city_review"): (
+        "The affiliation appears to give only a state. Check the city against the "
+        "approved roster and list both on the next line for an outside institution."
+    ),
     ("P068", "approval_page_advisor_role_label_missing"): (
         "The Approval Page may be missing a recognizable advisor or committee role "
         "label (for example, 'Dissertation Advisor' or 'Major Professor'). Add the "

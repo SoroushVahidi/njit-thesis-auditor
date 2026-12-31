@@ -825,6 +825,9 @@ _ISSUE_TEMPLATES: dict[tuple[str, str], str] = {
         "consecutive references and keep each reference single-spaced internally."
     ),
     # --- P068 approval page structure ---
+    ("P068", "approval_page_affiliation_city_review"): (
+        "A committee affiliation on page {page} appears to list a state without a city."
+    ),
     ("P068", "approval_page_advisor_role_label_missing"): (
         "Problem: The Approval Page on page {page} lists {role_label_count} "
         "committee role label(s), but none of them is a recognizable advisor role "

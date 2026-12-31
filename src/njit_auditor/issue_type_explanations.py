@@ -133,6 +133,7 @@ _ISSUE_TYPE_LABELS: dict[str, str] = {
     "approval_page_rank_order_review": "Check committee rank order",
     "approval_page_advisor_after_committee_member": "Advisor listed after a committee member",
     "approval_page_njit_affiliation_after_external_member": "NJIT entry after external member",
+    "approval_page_affiliation_city_review": "Check the committee affiliation city",
     "approval_page_university_location_review": "Verify university location",
     "approval_page_njit_abbreviation_review": "Review the NJIT abbreviation",
     "approval_page_external_member_affiliation_field_blank": "External member field blank",
@@ -1045,6 +1046,10 @@ _RULE_ISSUE_EXPLANATIONS: dict[tuple[str, str], str] = {
     ("P068", "approval_page_university_location_review"): (
         "The affiliation line names a university without a recognizable location. "
         "Check the city and state on the approval page for this external committee member."
+    ),
+    ("P068", "approval_page_affiliation_city_review"): (
+        "A state abbreviation directly follows the institution name. "
+        "Verify the city and state against the approved committee roster."
     ),
     ("P068", "approval_page_advisor_role_label_missing"): (
         "This means the Approval Page may be missing a recognizable advisor or "
