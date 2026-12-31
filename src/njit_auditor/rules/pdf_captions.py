@@ -294,15 +294,21 @@ def _group_caption_text(
     first_body: str,
     *,
     table_title: bool,
+    recovered: bool,
 ) -> tuple[str, str, BBox]:
     lines = [block_lines[index]]
-    raw_parts = [normalize_caption_text(block_lines[index].text)]
+    first = block_lines[index]
+    raw_parts = [normalize_caption_text(
+        first.text_with_separators if recovered and first.text_with_separators else first.text
+    )]
     body_parts = [first_body]
     previous = block_lines[index]
     for following in block_lines[index + 1 :]:
         clean = normalize_caption_text(following.text)
         if not _is_caption_continuation_line(previous, following):
             break
+        if recovered and following.text_with_separators:
+            clean = normalize_caption_text(following.text_with_separators)
         raw_parts.append(clean)
         body_parts.append(
             normalize_caption_text(following.text_with_separators)
@@ -370,7 +376,34 @@ def _sentence_case_targets(
     return targets[:12]
 
 
-def detect_caption_lines(pdf_document: PdfDocument) -> list[CaptionLine]:
+_APPENDIX_CAPTION = re.compile(
+    r"^(?P<label>Figure|Fig\.|Table) (?P<number>[A-Z]\.\d+(?:\.\d+)*)[.)]? (?P<body>.+)$"
+)
+
+
+def _styled_caption_start(line: PdfTextLine) -> re.Match[str] | None:
+    """Recover a body label only when a bold number ends at the style break."""
+    if not line.spans or not line.spans[0].bold:
+        return None
+    source = normalize_caption_text(line.text_with_separators or line.text)
+    match = CAPTION_START_RE.match(source) or _APPENDIX_CAPTION.match(source)
+    if not match:
+        return None
+    prefix = ""
+    for span in line.spans:
+        if not span.bold:
+            # A number inside ordinary prose, or a wholly bold heading,
+            # cannot establish ownership of the following description.
+            if prefix == source[:match.start("body")].replace(" ", ""):
+                return match
+            break
+        prefix += "".join(span.text.split())
+    return None
+
+
+def detect_caption_lines(
+    pdf_document: PdfDocument, *, recover_styled_labels: bool = False,
+) -> list[CaptionLine]:
     """Detect figure/table caption-like lines and attach context."""
 
     candidates: list[CaptionLine] = []
@@ -389,6 +422,12 @@ def detect_caption_lines(pdf_document: PdfDocument) -> list[CaptionLine]:
                     continue
                 candidate_text = normalize_caption_candidate_text(clean)
                 match = CAPTION_START_RE.match(candidate_text)
+                # P017 can recover a prefix lost when whitespace-only spans
+                # were dropped. Other layout consumers retain their own scope.
+                recovered = False
+                if not match and recover_styled_labels and context == "body":
+                    match = _styled_caption_start(line)
+                    recovered = True
                 if not match:
                     continue
                 if _has_mixed_number_segment(match.group("number")):
@@ -405,7 +444,11 @@ def detect_caption_lines(pdf_document: PdfDocument) -> list[CaptionLine]:
                 if _starts_with_lowercase_word(body):
                     continue
                 if _reads_as_prose_sentence(body):
-                    continue
+                    from njit_auditor.rules.pdf_caption_continuations import _owns_graphic
+
+                    if (not recovered or match.group("label").lower() == "table"
+                            or not _owns_graphic(page, line)):
+                        continue
                 if _reads_as_prose_after_float_reference(body):
                     continue
                 if _next_line_is_paragraph_continuation(body, page_lines, index):
@@ -419,7 +462,7 @@ def detect_caption_lines(pdf_document: PdfDocument) -> list[CaptionLine]:
                     if readable_match and readable_match.group("number") == match.group("number"):
                         body = normalize_caption_text(readable_match.group("body"))
                 raw_text, caption_body, title_bbox = _group_caption_text(
-                    block_lines, block_index, body, table_title=table_title
+                    block_lines, block_index, body, table_title=table_title, recovered=recovered,
                 )
                 candidates.append(
                     CaptionLine(
@@ -455,7 +498,8 @@ def check_pdf_captions(pdf_document: PdfDocument) -> list[AuditFinding]:
 
     pages = {page.page_number: page for page in pdf_document.pages}
     quoted_list_rows: set[tuple[int, float, float]] | None = None
-    for caption in detect_logical_caption_lines(pdf_document):
+    page_captions = detect_caption_lines(pdf_document, recover_styled_labels=True)
+    for caption in detect_logical_caption_lines(pdf_document, page_captions=page_captions):
         if caption.context in {"toc", "references"}:
             continue
 
@@ -715,9 +759,11 @@ def _caption_finding(
         details["bbox"] = format_bbox_detail(caption.bbox)
     if end_lines and issue_type in {"missing_terminal_punctuation", "unexpected_terminal_period"}:
         details["caption_end_preview"] = _caption_end_preview(
-            " ".join(line.text for line in end_lines)
+            " ".join(line.text_with_separators or line.text for line in end_lines)
         )
-        details["line_preview"] = _line_preview(normalize_caption_text(end_lines[-1].text))
+        details["line_preview"] = _line_preview(normalize_caption_text(
+            end_lines[-1].text_with_separators or end_lines[-1].text
+        ))
         if len(end_lines) > 1:
             details["bbox"] = format_bbox_detail(end_lines[-1].bbox)
     from njit_auditor.rules.pdf_caption_continuations import LogicalCaption

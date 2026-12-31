@@ -25,6 +25,7 @@ from njit_auditor.rules.pdf_captions import (
     _starts_caption_note,
     _starts_new_caption,
     _starts_with_lowercase_word,
+    _styled_caption_start,
     _terminal_punctuation,
     detect_caption_lines,
     normalize_caption_candidate_text,
@@ -188,6 +189,32 @@ def _parallel_rows(first: PdfTextLine, second: PdfTextLine) -> bool:
     )
 
 
+def _join_script_run(previous: PdfTextLine, following: PdfTextLine) -> PdfTextLine | None:
+    """Join a smaller inline glyph run split into the next extraction block."""
+    left, right = previous.bbox, following.bbox
+    if not (
+        left.x1 - left.height / 2 <= right.x0 <= left.x1 < right.x1
+        and abs(right.y0 - left.y0) <= left.height / 3
+        and previous.spans and following.spans
+        and _horizontal(following)
+    ):
+        return None
+    size = max(span.size or 0 for span in previous.spans)
+    script = following.spans[0].size
+    if not size or not script or script >= size:
+        return None
+    # Retain the original row's pitch and left edge for subsequent wraps.
+    return previous.model_copy(update={
+        "bbox": left.model_copy(update={"x1": right.x1, "y1": max(left.y1, right.y1)}),
+        "spans": previous.spans + following.spans,
+        "text": previous.text + following.text,
+        "text_with_separators": (
+            (previous.text_with_separators or previous.text)
+            + (following.text_with_separators or following.text)
+        ),
+    })
+
+
 def locate_page_caption_end(page: PdfPage, start: CaptionLine) -> PageCaptionEnd | None:
     """Resolve a body-caption endpoint without changing the legacy layout parser.
 
@@ -210,11 +237,20 @@ def locate_page_caption_end(page: PdfPage, start: CaptionLine) -> PageCaptionEnd
         return PageCaptionEnd((first,), False)
 
     owned = [first]
+    recovered = not _starts_new_caption(first.text) and _styled_caption_start(first) is not None
     last_loose_pitch: float | None = None
     width, _ = text_space_size(page)
     while index + 1 < len(rows):
-        block, previous = rows[index]
+        block, previous = rows[index][0], owned[-1]
         next_block, following = rows[index + 1]
+        if recovered and next_block == block + 1:
+            joined = _join_script_run(previous, following)
+            if joined is not None:
+                owned[-1] = joined
+                index += 1
+                continue
+        if recovered and _styled_caption_start(following):
+            break
         if _caption_boundary(following):
             break
         next_row = rows[index + 2][1] if index + 2 < len(rows) else None
