@@ -3047,6 +3047,7 @@ def _prepare_combined_cache(
 ) -> Path:
     raw = _report_json_findings_for_highlight(job) if raw_findings is None else raw_findings
     inputs = [
+        "combined-layout-v2",
         job.findings, raw, job.file_name, job.manuscript_page_labels, job.failed_check_count,
     ]
     with _student_pdf_lock(job.job_id):

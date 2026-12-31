@@ -494,6 +494,14 @@ def build_comments_pdf_report(
         pdf.save(output_pdf, garbage=4, deflate=True)
 
 
+def _marker_obstacles(page: fitz.Page) -> list[fitz.Rect]:
+    """Reserve existing words and annotated targets once in displayed coordinates."""
+    rotation = page.rotation_matrix
+    occupied = [fitz.Rect(w[:4]) * rotation for w in page.get_text("words")]
+    occupied.extend(a.rect * rotation for a in page.annots())
+    return occupied
+
+
 def _marker_rect(
     page: fitz.Page, box: tuple[float, float, float, float], number: int, occupied: list[fitz.Rect]
 ) -> fitz.Rect | None:
@@ -506,11 +514,20 @@ def _marker_rect(
     label = f"#{number}"
     width = max(17.0, fitz.get_text_length(label, fontsize=8) + 7)
     x0, y0, x1, y1 = fitz.Rect(*box) * page.rotation_matrix
-    positions = ((x0 - width - 3, y0), (x1 + 3, y0), (x0, y0 - 16), (x0, y1 + 3))
-    for x, y in positions:
-        rect = fitz.Rect(x, y, x + width, y + 13)
-        if rect in page.rect and all(not rect.intersects(other) for other in occupied):
-            return rect
+    # A short highlight can be in the middle of a sentence. If neither
+    # adjacent position is free, try the nearer end of the row first.
+    for y in (y0, y0 - 16, y1 + 3):
+        row = [r for r in occupied if r.y0 < y + 13 and r.y1 > y]
+        positions = [x0 - width - 3, x1 + 3] if y == y0 else [x0]
+        if row:
+            left = min(r.x0 for r in row) - width - 3
+            right = max(r.x1 for r in row) + 3
+            centered = (x0 + x1 - width) / 2
+            positions.extend(sorted((left, right), key=lambda x: abs(x - centered)))
+        for x in positions:
+            rect = fitz.Rect(x, y, x + width, y + 13)
+            if rect in page.rect and all(not rect.intersects(other) for other in row):
+                return rect
     return None
 
 
@@ -596,7 +613,9 @@ def build_combined_student_pdf_report(
             occupied_by_page: dict[int, list[fitz.Rect]] = {}
             for (number, page_number), badge_box in primary.items():
                 page = thesis[page_number - 1]
-                occupied = occupied_by_page.setdefault(page_number, [])
+                if page_number not in occupied_by_page:
+                    occupied_by_page[page_number] = _marker_obstacles(page)
+                occupied = occupied_by_page[page_number]
                 marker = _marker_rect(page, badge_box, number, occupied)
                 if marker is None:
                     continue
