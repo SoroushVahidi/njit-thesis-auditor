@@ -141,7 +141,15 @@ def test_ester_sample_a_problem_finding_baseline() -> None:
     # false positives returning. Keep the scientific invariants pinned to the known
     # false-positive regressions instead of freezing a stale aggregate count.
     assert len(problem) >= 14
-    assert by_rule["P038"] == 0
+    # All four sections are present. The singular heading has a separate
+    # wording correction at its exact location, with no missing-section cards.
+    p038 = [f for f in findings if f.rule_id == "P038"]
+    assert [(f.page, f.details["issue_type"], f.details["section_key"]) for f in p038] == [
+        (9, "heading_phrase_not_exact", "acknowledgements")
+    ]
+    assert [(f.page, f.issue_type, f.has_highlight) for f in problem if f.rule_id == "P038"] == [
+        (9, "heading_phrase_not_exact", True)
+    ]
     assert by_rule["P011"] == 0
     assert by_rule["P013"] == 0
     assert by_rule["P028"] == 0

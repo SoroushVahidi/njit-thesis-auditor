@@ -2476,6 +2476,14 @@ def build_polished_comment(
         body = _p033_frontmatter_title_comment(page=page, details=safe_details)
         return _finish_comment(body, rule_id=rule_id, issue_type=issue, specific=True)
 
+    if (
+        rule_id == "P038"
+        and issue == "heading_phrase_not_exact"
+        and safe_details.get("observed_heading_normalized") in {"ACKNOWLEDGMENT", "ACKNOWLEDGEMENT"}
+    ):
+        body = "The acknowledgments heading is singular. This section uses a plural heading."
+        return _finish_comment(body, rule_id=rule_id, issue_type=issue, specific=True)
+
     if rule_id == "P051" and issue == "copyright_year_not_found":
         body = _p051_copyright_year_comment(page=page, details=safe_details)
         return _finish_comment(body, rule_id=rule_id, issue_type=issue, specific=True)
