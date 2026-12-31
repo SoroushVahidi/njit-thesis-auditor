@@ -171,6 +171,19 @@ def _list_column_pair_lines(page_dict: dict) -> set[tuple[int, int]]:
     }
 
 
+def _subtitle_lines(page_dict: dict) -> set[tuple[int, int]]:
+    """Measure a bold title with a subtitle stored in a single horizontal run."""
+    return {
+        (bi, li)
+        for bi, block in enumerate(page_dict.get("blocks", []))
+        for li, line in enumerate(block.get("lines", []))
+        if len(line.get("spans", [])) == 1
+        and line.get("dir") == (1.0, 0.0)
+        and ":" in line["spans"][0]["text"]
+        and _style_flags_from_font_name(line["spans"][0].get("font"))[0]
+    }
+
+
 def _char_x_bounds_by_span(
     page: fitz.Page,
     *,
@@ -426,8 +439,10 @@ def load_pdf_layout(pdf_path: str | bytes) -> PdfDocument:
             has_leaders = _page_has_leader_run(page_dict)
             measured_lines = set()
             if not has_leaders:
-                measured_lines = _prefixless_section_lines(page_dict) | _list_column_pair_lines(
-                    page_dict
+                measured_lines = (
+                    _prefixless_section_lines(page_dict)
+                    | _list_column_pair_lines(page_dict)
+                    | _subtitle_lines(page_dict)
                 )
             glyph_map = (
                 _char_x_bounds_by_span(

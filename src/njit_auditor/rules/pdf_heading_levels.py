@@ -1066,6 +1066,7 @@ def check_pdf_heading_level_styles(pdf_doc: PdfDocument) -> list[AuditFinding]:
             lines = [merged.get(id(line), line) for line in block.lines]
             for index in range(len(lines)):
                 findings.extend(_check_line(page, lines, index, proper_nouns))
+    findings.extend(_single_run_subtitles(pdf_doc, proper_nouns))
     return findings
 
 
@@ -1123,3 +1124,83 @@ def _split_number_headings(
             wmode=title.wmode,
         )
     return merged
+
+
+def _single_run_subtitles(
+    document: PdfDocument, proper_nouns: frozenset[str],
+) -> list[AuditFinding]:
+    """Check a detached Level 3 number followed by a title in one bold PDF run."""
+    from njit_auditor.rules.pdf_headings import find_body_start_page
+    from njit_auditor.rules.pdf_toc_alignment import detect_toc_like_pages, extract_toc_entry_lines
+
+    start = find_body_start_page(document)
+    if start is None:
+        return []
+    listed: dict[int, set[str]] = {}
+    for context in detect_toc_like_pages(document):
+        if context.page_type != "table_of_contents" or context.page.page_number >= start:
+            continue
+        for entry in extract_toc_entry_lines(context):
+            folio = entry.page_number_token
+            if ":" in entry.cleaned_text and folio and re.fullmatch(r"[1-9]\d{0,3}", folio):
+                label = "".join(entry.cleaned_text.split()).removesuffix(folio).rstrip(".")
+                listed.setdefault(start + int(folio) - 1, set()).add(label.casefold())
+
+    findings = []
+    for page in document.pages:
+        titles = listed.get(page.page_number)
+        if not titles or _page_has_any_heading(page, _SKIP_HEADINGS | _TOC_LIST_HEADINGS):
+            continue
+        for line in _split_number_headings(page, require_unique_title=True).values():
+            if "".join(line.text.split()).casefold() not in titles:
+                continue
+            finding = _single_run_subtitle_initial(page, line, proper_nouns)
+            if finding is not None:
+                findings.append(finding)
+    return findings
+
+
+def _single_run_subtitle_initial(
+    page: PdfPage, line: PdfTextLine, proper_nouns: frozenset[str],
+) -> AuditFinding | None:
+    # Restrict this path to a number and a single title span. A word already
+    # extracted as its own span has its own box and needs no reconstruction.
+    match = _L3_RE.fullmatch(line.text)
+    if not match or len(line.spans) != 2 or not _is_qualified_heading(match[2]):
+        return None
+    number, title = line.spans
+    bounds = title.char_x_bounds
+    if (
+        not number.bold or not title.bold or line.line_dir != (1.0, 0.0)
+        or not bounds or len(bounds) != len(title.text) or title.text.count(":") != 1
+    ):
+        return None
+    # A parenthetical text label can precede the colon. Exclude numerical
+    # ratios and expressions containing mathematical operators.
+    prefix, subtitle = title.text.split(":")
+    if not (prefix[-1:].isalpha() or re.search(r"\s\([A-Za-z]+(?: [A-Za-z]+)*\)$", prefix)):
+        return None
+    # A single letter can be a variable, even inside an otherwise plain heading.
+    initial = re.match(r"\s+([a-z][a-z]+)\s+\S", subtitle)
+    if not initial or is_minor_word(initial[1]) or initial[1] in proper_nouns:
+        return None
+    if not any(
+        issue["reason"] == "word_after_separator_requires_capital" and issue["word"] == initial[1]
+        for issue in check_njit_title_case_phrase(title.text, protected_words=proper_nouns)
+    ):
+        return None
+    offset = len(prefix) + 1
+    left = bounds[offset + initial.start(1)][0]
+    right = bounds[offset + initial.end(1) - 1][1]
+    if not left < right:
+        return None
+    fix = "Capitalize the first word after the colon. Keep the rest in sentence case."
+    finding = _finding(
+        page.page_number, issue_type="level3_subtitle_initial_lowercase",
+        inferred_level="3", heading_pattern=match[1],
+        message="The subtitle in this Level 3 heading starts with a lowercase letter.",
+        expected_or_reason=fix, line_preview="", confidence="medium", source_q_rule_id="Q051",
+        bbox=BBox(x0=left, x1=right, y0=title.bbox.y0, y1=title.bbox.y1),
+    )
+    finding.details["suggested_fix"] = fix
+    return finding
