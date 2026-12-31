@@ -294,6 +294,10 @@ _EXPLANATION_TEMPLATES: dict[tuple[str, str], str] = {
         "(centered, near the top of the page, bold, and in all capital letters)."
     ),
     # --- P016 paragraph/line spacing gaps ---
+    ("P016", "early_break_in_continuing_paragraph"): (
+        "The paragraph continues for two lines on the next page, "
+        "but a full line of space remains above the bottom margin."
+    ),
     ("P016", "blank_line_above_continuing_body_text"): (
         "Problem: An extra blank line appears above the continuing body text. "
         "Remove the extra line so the text starts at its normal top margin."

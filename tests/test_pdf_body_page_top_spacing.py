@@ -156,3 +156,55 @@ def test_existing_finding_ids_survive_earlier_page_top_warning(tmp_path: Path) -
     write_markdown_report([before, after, new], metadata, report)
     text = report.read_text()
     assert text.index("### Problem 1") < text.index("### Problem 2") < text.index("### Problem 3")
+
+
+_EARLY_BREAK = "early_break_in_continuing_paragraph"
+
+
+def _paragraph_end_document(path: Path, case: str) -> None:
+    with pymupdf.open() as pdf:
+        chapter = pdf.new_page(width=612, height=792)
+        _line(chapter, 85, "CHAPTER 1 SYNTHETIC TEST", x=235, font="tibo")
+        previous = pdf.new_page(width=612, height=792)
+        end = {"full": 700, "inside": 677, "outside": 679}.get(case, 672)
+        for offset in [48, 24, 0]:
+            _line(previous, end - offset, PROSE[1] + ("." if case == "complete" else ""))
+        if case == "graphic":
+            previous.draw_rect(pymupdf.Rect(130, 688, 530, 710))
+        _line(previous, 752, "1", x=320, font="tibo")
+        page = pdf.new_page(width=612, height=792)
+        _line(page, 85, PROSE[0] if case == "new" else PROSE[1],
+              x=138 if case == "indent" else 108)
+        _line(page, 109 if case != "pitch" else 114,
+              PROSE[2] if case != "unfinished" else PROSE[2][:-1])
+        number = "1.1" if case == "section" else "1.1.2"
+        _line(page, 154, number, font="tibo")
+        _line(page, 154, "Further examples", x=149, font="tibo")
+        pdf.save(path)
+
+
+def test_early_break_leaves_final_prose_pair_before_a_new_heading(tmp_path: Path) -> None:
+    path = tmp_path / "paragraph.pdf"
+    _paragraph_end_document(path, "early")
+    (finding,) = check_pdf_body_page_top_spacing(load_pdf_layout(str(path)))
+    assert finding.page == 2 and finding.rule_id == "P016"
+    assert finding.details["issue_type"] == _EARLY_BREAK
+    assert finding.details["body_line_pitch_pt"] == "24.0"
+    assert finding.details["bbox"].startswith("108.0,")
+    assert check_pdf_body_page_top_spacing(load_pdf_layout(path.read_bytes())) == [finding]
+
+
+@pytest.mark.parametrize("case", [
+    "full", "new", "complete", "graphic", "indent", "pitch", "unfinished", "section", "outside",
+])
+def test_early_break_requires_clear_space_and_continuation(tmp_path: Path, case: str) -> None:
+    path = tmp_path / "break-control.pdf"
+    _paragraph_end_document(path, case)
+    assert not check_pdf_body_page_top_spacing(load_pdf_layout(str(path)))
+
+
+def test_projected_line_descent_inside_existing_margin_allowance(tmp_path: Path) -> None:
+    path = tmp_path / "descent.pdf"
+    _paragraph_end_document(path, "inside")
+    (finding,) = check_pdf_body_page_top_spacing(load_pdf_layout(str(path)))
+    assert finding.details["issue_type"] == _EARLY_BREAK

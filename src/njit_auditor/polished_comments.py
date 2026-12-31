@@ -348,6 +348,10 @@ _ISSUE_TEMPLATES: dict[tuple[str, str], str] = {
         "The level-three heading on page {page} appears to have a blank line above it."
     ),
     # --- P016 paragraph/line spacing gaps ---
+    ("P016", "early_break_in_continuing_paragraph"): (
+        "The paragraph continues for two lines on the next page, "
+        "but a full line of space remains above the bottom margin."
+    ),
     ("P016", "blank_line_above_continuing_body_text"): (
         "An extra blank line appears above the continuing body text on page {page}."
     ),
@@ -928,6 +932,9 @@ _ISSUE_REMEDIATION_OVERRIDES: dict[tuple[str, str], str] = {
     ),
     ("P030", "missing_symbols_continued_heading"): (
         "Add LIST OF SYMBOLS (Continued) above the symbol entries on this page."
+    ),
+    ("P016", "early_break_in_continuing_paragraph"): (
+        "Review the page break and let the paragraph flow within the required margins."
     ),
     ("P016", "blank_line_above_continuing_body_text"): (
         "Remove the extra blank line so the continuing body text starts at its normal top margin."

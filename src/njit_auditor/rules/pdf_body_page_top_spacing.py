@@ -1,7 +1,8 @@
-"""Detect a corroborated blank body line at a page boundary (P016)."""
+"""Detect corroborated gaps in continuing prose at a page boundary (P016)."""
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from itertools import pairwise
 from math import isclose, isfinite
@@ -11,7 +12,7 @@ import pymupdf
 from njit_auditor.digital_commons_wrapper import page_identity
 from njit_auditor.models import AuditFinding, Severity
 from njit_auditor.pdf_layout import open_pdf_source
-from njit_auditor.pdf_models import PdfDocument, PdfPage, PdfTextLine, format_bbox_detail
+from njit_auditor.pdf_models import BBox, PdfDocument, PdfPage, PdfTextLine, format_bbox_detail
 from njit_auditor.rules.pdf_captions import CAPTION_START_RE, normalize_caption_candidate_text
 from njit_auditor.rules.pdf_headings import find_body_start_page
 from njit_auditor.rules.pdf_indentation import (
@@ -20,6 +21,7 @@ from njit_auditor.rules.pdf_indentation import (
     _is_usable_paragraph_line,
 )
 from njit_auditor.rules.pdf_margins import (
+    BOTTOM_MARGIN_OVERFLOW_TOLERANCE_PT,
     BOTTOM_MARGIN_PT,
     LEFT_MARGIN_PT,
     OVERFLOW_TOLERANCE_PT,
@@ -242,13 +244,87 @@ def _source_confirms_blank_line(
     return bool(pixels.width and pixels.height) and min(pixels.samples) >= 250
 
 
+def _early_paragraph_break(
+    source: str | bytes, previous: PdfPage, page: PdfPage, rows: list[PdfTextLine],
+) -> AuditFinding | None:
+    """Check two concluding lines directly before a numbered subsection.
+
+    A chapter start or a float can require a break. Here the same paragraph
+    resumes at the next top margin and finishes before a new Level 3 heading.
+    """
+    from njit_auditor.rules.pdf_body_heading_spacing import _appears_blank
+
+    if (
+        len(rows) < 4 or not re.fullmatch(r"\d+\.\d+\.\d+", rows[2].text.strip())
+        or not _near(rows[2].bbox.y0, rows[3].bbox.y0)
+        or rows[2].bbox.x1 >= rows[3].bbox.x0
+        or not all(line.spans and all(s.bold for s in line.spans) for line in rows[2:4])
+        or not rows[0].text.lstrip()[:1].islower()
+        or not rows[1].text.lstrip()[:1].islower() or not rows[1].text.rstrip().endswith(".")
+        or rows[0].text.rstrip().endswith((".", "!", "?"))
+        or abs(rows[0].bbox.y0 - TOP_MARGIN_PT) > OVERFLOW_TOLERANCE_PT
+        or abs(rows[0].bbox.x0 - LEFT_MARGIN_PT) > OVERFLOW_TOLERANCE_PT
+        or previous.width != page.width or previous.height != page.height
+        or previous.page_number + 1 != page.page_number
+        or page_identity(previous).original_page_index + 1
+        != page_identity(page).original_page_index
+        or previous.text_extraction_unavailable or previous.page_rotation
+        or previous.is_visually_landscape
+    ):
+        return None
+    ending = _reading_order(previous)
+    if len(ending) < 3 or ending[-1].text.rstrip().endswith((".", "!", "?")):
+        return None
+    samples = [_prose(line, previous) for line in ending[-3:]]
+    samples.extend(_prose(line, page) for line in rows[:2])
+    if any(sample is None for sample in samples):
+        return None
+    a, b, last, first, final = (sample for sample in samples if sample is not None)
+    pitch = last.baseline - b.baseline
+    box = last.line.bbox
+    if (
+        not _near(pitch, b.baseline - a.baseline)
+        or not _near(pitch, final.baseline - first.baseline)
+        or not 1.7 * last.size <= pitch <= 2.5 * last.size
+        or any(
+            (sample.font, sample.size) != (last.font, last.size)
+            or not _near(sample.line.bbox.x0, box.x0)
+            for sample in (a, b, first, final)
+        )
+        or any(not _near(sample.line.bbox.x1, box.x1) for sample in (a, b, first))
+        or final.line.bbox.x1 >= first.line.bbox.x1
+    ):
+        return None
+    # Leave at least a full pitch inside the text area. A second line's
+    # descent must also fit the existing bottom-margin line-box allowance.
+    bottom = previous.height - BOTTOM_MARGIN_PT
+    projected = last.baseline + 2 * pitch + final.line.bbox.y1 - final.baseline
+    if box.y1 + pitch > bottom or projected > bottom + BOTTOM_MARGIN_OVERFLOW_TOLERANCE_PT:
+        return None
+    band = BBox(x0=0, y0=box.y1 + 1, x1=previous.width, y1=max(bottom, projected))
+    if not _appears_blank(source, previous, band):
+        return None
+    return AuditFinding(
+        rule_id="P016", severity=Severity.WARNING, page=previous.page_number,
+        message="A paragraph appears to break early before its last two lines.",
+        details={
+            "issue_type": "early_break_in_continuing_paragraph",
+            "bbox": format_bbox_detail(box),
+            "body_line_pitch_pt": f"{pitch:.1f}",
+            "unused_body_height_pt": f"{bottom - box.y1:.1f}",
+            "confidence": "medium",
+        },
+    )
+
+
 def check_pdf_body_page_top_spacing(pdf_doc: PdfDocument) -> list[AuditFinding]:
-    """Report a positively identified extra line before continuing body prose."""
+    """Report verified page-boundary gaps in continuing body prose."""
     body_start = find_body_start_page(pdf_doc)
     if body_start is None:
         return []
     reference_pages = references_section_page_numbers(pdf_doc)
     candidates = []
+    findings: list[AuditFinding] = []
     for previous, page in pairwise(pdf_doc.pages):
         if (
             previous.page_number < body_start
@@ -265,6 +341,9 @@ def check_pdf_body_page_top_spacing(pdf_doc: PdfDocument) -> list[AuditFinding]:
             continue
         opening = _opening(page, rows)
         if opening is None:
+            early = _early_paragraph_break(pdf_doc.pdf_source, previous, page, rows)
+            if early is not None:
+                findings.append(early)
             continue
         first, pitch, opening_bottom = opening
         baseline = _reference_baseline(previous, page, first, pitch)
@@ -272,12 +351,11 @@ def check_pdf_body_page_top_spacing(pdf_doc: PdfDocument) -> list[AuditFinding]:
             candidates.append((page, first, pitch, baseline, opening_bottom))
 
     if not candidates:
-        return []
+        return findings
     try:
         source = open_pdf_source(pdf_doc.pdf_source)
     except (OSError, RuntimeError, ValueError):
-        return []
-    findings = []
+        return findings
     with source:
         for page, first, pitch, baseline, opening_bottom in candidates:
             try:
