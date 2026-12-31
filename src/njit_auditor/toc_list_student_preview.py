@@ -61,14 +61,17 @@ def is_toc_export_metadata_line(text: str) -> bool:
     return bool(_TOC_EXPORT_DATE_ONLY_RE.match(normalized))
 
 
-def sanitize_toc_list_entry_preview(text: str, *, max_len: int = _ENTRY_PREVIEW_MAX) -> str:
+def sanitize_toc_list_entry_preview(
+    text: str, *, max_len: int = _ENTRY_PREVIEW_MAX, title_only: bool = False
+) -> str:
     """Return a short, collapsed entry snippet safe for student-facing labels."""
     cleaned = " ".join(text.strip().split())
-    if not cleaned:
-        return ""
-    cleaned = _LEADER_DOTS_RE.sub(" ", cleaned).strip()
-    cleaned = _LEADER_STRIP_RE.sub("", cleaned).strip()
-    cleaned = _TRAILING_PAGE_NUM_RE.sub("", cleaned).strip()
+    # A title diagnostic already excludes leaders and the folio. A final
+    # number in that field belongs to the title.
+    if not title_only:
+        cleaned = _LEADER_DOTS_RE.sub(" ", cleaned).strip()
+        cleaned = _LEADER_STRIP_RE.sub("", cleaned).strip()
+        cleaned = _TRAILING_PAGE_NUM_RE.sub("", cleaned).strip()
     if not cleaned:
         return ""
     if len(cleaned) > max_len:

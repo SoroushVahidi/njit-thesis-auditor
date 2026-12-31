@@ -611,6 +611,12 @@ def enriched_pdf_location_label(
 
     if rule_id == "P024" and entry_index.isdigit() and page_prefix:
         line_preview = sanitize_toc_list_entry_preview(details.get("line_preview", ""))
+        # A continuation banner can occupy a parser row. For word corrections
+        # without a full entry preview, identify the diagnosed title directly.
+        if not line_preview and details.get("title_case_changes"):
+            line_preview = sanitize_toc_list_entry_preview(
+                details.get("title_case_context", ""), title_only=True
+            )
         kind_label = entry_kind_label or section_label or "list"
         if line_preview:
             return f"{page_prefix} — {kind_label}, {affected_entry_phrase(line_preview)}"

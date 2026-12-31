@@ -6,6 +6,7 @@ import re
 from pathlib import Path
 
 import fitz
+import pytest
 
 from njit_auditor.models import AuditFinding, Severity
 from njit_auditor.pdf_highlight import is_drawable_bbox
@@ -242,3 +243,94 @@ def test_enriched_location_p024_uses_line_preview_safely() -> None:
     )
     assert secret in label
     assert "affected entry:" in label.lower()
+
+
+@pytest.mark.parametrize(
+    ("page_type", "issue", "section"),
+    [
+        ("table_of_contents", "toc_level_capitalization", "Table of Contents"),
+        ("list_of_figures", "list_of_figures_title_case", "List of Figures"),
+    ],
+)
+def test_p024_word_correction_identifies_title_on_continuation_page(
+    page_type: str,
+    issue: str,
+    section: str,
+) -> None:
+    # Parser row zero is the continuation banner. Both titles have a numeric
+    # suffix which belongs to the title itself, not the folio column.
+    titles = [f"Test results: series {number}" for number in (1, 2)]
+    findings = [
+        AuditFinding(
+            rule_id="P024",
+            severity=Severity.WARNING,
+            page=3,
+            message="Check the subtitle initial.",
+            details={
+                "page_type": page_type,
+                "issue_type": issue,
+                "entry_index": str(index),
+                "expected_or_reason": "word_after_colon_requires_capital",
+                "title_case_subject": "entry",
+                "title_case_changes": "“series” → “Series”",
+                "title_case_context": title,
+                "flagged_word": "series",
+                "corrected_word": "Series",
+                "bbox": f"120,{100 + index * 20},150,{112 + index * 20}",
+            },
+        )
+        for index, title in enumerate(titles, start=1)
+    ]
+    raw = audit_findings_to_json_dict(findings, {"audit_type": "pdf"})
+    cards = build_report_view(raw).findings
+    assert [card.location_label for card in cards] == [
+        f"Page 3 — {section}, affected entry: '{title}'" for title in titles
+    ]
+    assert [row["details"]["entry_index"] for row in raw["findings"]] == ["1", "2"]
+
+
+def _p024_label(**fields: str) -> str:
+    return enriched_pdf_location_label(
+        "P024",
+        "toc_level_capitalization",
+        {"page_type": "table_of_contents", "entry_index": "4", **fields},
+        2,
+    )
+
+
+def test_p024_numbered_line_preview_still_takes_precedence() -> None:
+    label = _p024_label(
+        line_preview="2.4  Measurements .... 35",
+        title_case_context="Measurements",
+        title_case_changes="change",
+    )
+    assert label == "Page 2 — Table of Contents, affected entry: '2.4 Measurements'"
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {},
+        {"title_case_context": "Unconfirmed context"},
+        {"title_case_changes": "change", "title_case_context": "   "},
+    ],
+)
+def test_p024_without_word_diagnostic_keep_index_fallback(fields: dict[str, str]) -> None:
+    assert _p024_label(**fields) == "Page 2 — Table of Contents entry 5"
+
+
+def test_p024_title_only_preview_collapses_whitespace_and_obeys_existing_limit() -> None:
+    title = "Table 2:  outcomes\nfrom " + "several trials " * 8
+    label = _p024_label(title_case_context=title, title_case_changes="change")
+    assert "affected entry:" in label
+    preview = label.split("'")[1]
+    assert preview.startswith("Table 2: outcomes from ")
+    assert len(preview) <= 72
+    assert preview.endswith("...")
+
+
+def test_p024_missing_entry_index_still_gives_section_only() -> None:
+    label = _p024_label(
+        entry_index="", title_case_context="Results: summary", title_case_changes="change"
+    )
+    assert label == "Page 2 — Table of Contents"
