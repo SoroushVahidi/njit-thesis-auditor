@@ -365,6 +365,10 @@ _EXPLANATION_TEMPLATES: dict[tuple[str, str], str] = {
         "This explanation applies only to Level 1 — other heading levels use "
         "different capitalization rules."
     ),
+    ("P027", "level1_title_not_centered"): (
+        "A line of the chapter title appears off center. Center each line under the "
+        "chapter number, including the last line of a wrapped title."
+    ),
     ("P027", "level2_title_case_issue"): (
         "A Level 2 heading (numbered like 1.1 or 1.2) on this page may not use "
         "Title Case. "
@@ -948,7 +952,24 @@ _EXPLANATION_TEMPLATES: dict[tuple[str, str], str] = {
         "If wrapping, column layout, or citation-style rules make the intended "
         "gap unclear, prefer a careful manual review over an automatic rewrite."
     ),
+    ("P086", "bold_heading_without_section_number"): (
+        "A bold phrase looks like a heading without a section number. If it introduces "
+        "a section, add the appropriate number. If it is ordinary prose, remove the bold styling."
+    ),
     # --- P068 approval page structure ---
+    ("P068", "approval_page_affiliation_order_review"): (
+        "An NJIT affiliation follows another institution in the committee list. Check "
+        "the approved roster. Keep advisors first, then list NJIT affiliations before "
+        "other institutions."
+    ),
+    ("P068", "approval_page_rank_order_review"): (
+        "A higher faculty rank appears after a lower one. Check the approved roster. "
+        "Keep advisors first and list the other NJIT faculty in descending order of rank."
+    ),
+    ("P068", "approval_page_university_location_review"): (
+        "The affiliation ends with the university name. Check the approved roster. "
+        "For an external university, include the city and state or applicable region."
+    ),
     ("P068", "approval_page_advisor_role_label_missing"): (
         "The Approval Page may be missing a recognizable advisor or committee role "
         "label (for example, 'Dissertation Advisor' or 'Major Professor'). Add the "
