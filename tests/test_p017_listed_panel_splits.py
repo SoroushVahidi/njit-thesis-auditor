@@ -5,6 +5,8 @@ import pytest
 
 from njit_auditor.pdf_layout import load_pdf_layout
 from njit_auditor.pdf_models import PdfDocument
+from njit_auditor.report_outputs import audit_findings_to_json_dict
+from njit_auditor.report_view import build_report_view
 from njit_auditor.rules.pdf_caption_continuations import (
     detect_logical_caption_lines,
     listed_panel_splits,
@@ -92,3 +94,34 @@ def test_panel_text_alone_does_not_authorize_a_split(doc: PdfDocument) -> None:
 def test_panel_match_respects_existing_continuation_margin(tail_x: int, expected: int) -> None:
     doc = _document(tail_x=tail_x)
     assert len(listed_panel_splits(doc, [])) == expected
+
+
+@pytest.mark.parametrize(("excess", "multiple", "resize"), [
+    (-1, False, False), (0, False, False), (1, False, True), (1, True, False),
+])
+def test_size_advice_requires_one_oversized_assembly(
+    excess: int, multiple: bool, resize: bool,
+) -> None:
+    doc = _document()
+    (caption,) = listed_panel_splits(doc, [])
+    start, end = caption.fragments
+    page = doc.pages[1]
+    (graphic,) = page.graphic_blocks
+    # A letter page has 648 pt between its one-inch top and bottom margins.
+    height = 648 + excess - start.bbox.height - end.bbox.height
+    graphic.bbox.y0 = graphic.bbox.y1 - height
+    if multiple:
+        page.graphic_blocks.append(graphic.model_copy(deep=True))
+    (notice,) = [f for f in check_pdf_captions(doc)
+                 if f.details["issue_type"] == "figure_description_spans_pages"]
+    fix = notice.details["suggested_fix"]
+    report = audit_findings_to_json_dict([notice], {"audit_type": "pdf"})
+    view = build_report_view(report, pdf_page_sizes=[(p.width, p.height) for p in doc.pages])
+    (card,) = view.findings
+    assert card.suggested_fix == fix
+    assert "pages 2 and 3" in fix and "complete description" in fix
+    assert ("proportionally" in fix) == resize
+    if resize:
+        assert "readable" in fix and "reflow" in fix
+    else:
+        assert "where possible" in fix

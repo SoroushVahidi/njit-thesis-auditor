@@ -831,10 +831,13 @@ def check_pdf_captions(pdf_document: PdfDocument) -> list[AuditFinding]:
     )
     from njit_auditor.rules.pdf_caption_sources import check_caption_sources
     from njit_auditor.rules.pdf_caption_spacing import check_page_caption_spacing
+    from njit_auditor.rules.pdf_margins import BOTTOM_MARGIN_PT, TOP_MARGIN_PT
     from njit_auditor.rules.pdf_toc_alignment import (
         detect_toc_like_pages,
         extract_toc_logical_entry_lines,
     )
+
+    pages = {page.page_number: page for page in pdf_document.pages}
 
     def split_notice(caption: LogicalCaption) -> AuditFinding:
         start, end = caption.fragments
@@ -843,14 +846,23 @@ def check_pdf_captions(pdf_document: PdfDocument) -> list[AuditFinding]:
             f"The figure description continues from page {start.page_number} "
             f"to page {end.page_number}.",
         )
-        split.details["suggested_fix"] = (
-            f"Review pages {start.page_number} and {end.page_number}. "
-            "Keep the figure with its complete description where possible."
-        )
+        review = f"Review pages {start.page_number} and {end.page_number}. "
+        fix = "Keep the figure with its complete description where possible."
+        page = pages[start.page_number]
+        # Association already requires an owning graphic. Only suggest scaling
+        # when it is unambiguous and even the gap-free stack exceeds both pages.
+        if len(page.graphic_blocks) == 1:
+            height = page.graphic_blocks[0].bbox.height + start.bbox.height + end.bbox.height
+            available = max(page.height, pages[end.page_number].height)
+            if height > available - TOP_MARGIN_PT - BOTTOM_MARGIN_PT:
+                fix = (
+                    "Reduce the figure proportionally if it stays readable, "
+                    "or reflow the complete description."
+                )
+        split.details["suggested_fix"] = review + fix
         return split
 
     contexts = detect_toc_like_pages(pdf_document)
-    pages = {page.page_number: page for page in pdf_document.pages}
     quoted_list_rows: set[tuple[int, float, float]] | None = None
     page_captions = detect_caption_lines(pdf_document, recover_styled_labels=True)
     captions = detect_logical_caption_lines(pdf_document, page_captions=page_captions)
