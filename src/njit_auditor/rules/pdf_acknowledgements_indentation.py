@@ -14,7 +14,10 @@ import re
 
 from njit_auditor.models import AuditFinding, Severity
 from njit_auditor.pdf_models import PdfDocument, PdfPage, PdfTextLine, format_bbox_detail
-from njit_auditor.rules.pdf_frontmatter_heading_gate import find_gate_heading_page_and_y
+from njit_auditor.rules.pdf_frontmatter_heading_gate import (
+    find_gate_heading_page_and_y,
+    find_gate_matches_for_heading,
+)
 from njit_auditor.rules.pdf_headings import find_named_frontmatter_headings, normalize_heading_text
 
 INDENT_THRESHOLD_PT = 18.0
@@ -49,6 +52,13 @@ def _find_ack_page_and_heading_y(
                 for line in block.lines:
                     if normalize_heading_text(line.text).upper() == _HEADING_LABEL:
                         return page, line.bbox.y1
+    # Preserve strict matches. Only accept an unambiguous front-matter spelling
+    # variant as a fallback, never a continued page as the section opening.
+    matches = find_gate_matches_for_heading(pdf_document, _HEADING_LABEL)
+    if len(matches) == 1 and matches[0].near_top and matches[0].match_path == "variant_map":
+        match = matches[0]
+        page = next(p for p in pdf_document.pages if p.page_number == match.page_number)
+        return page, match.bbox.y1
     return None
 
 
@@ -69,9 +79,22 @@ def _group_paragraphs(lines: list[PdfTextLine]) -> list[list[PdfTextLine]]:
     if not lines:
         return []
     groups: list[list[PdfTextLine]] = [[lines[0]]]
-    for line in lines[1:]:
-        gap = line.bbox.y0 - groups[-1][-1].bbox.y1
-        if gap <= MAX_PARA_GAP_PT:
+    left = min(line.bbox.x0 for line in lines)
+    for index, line in enumerate(lines[1:], 1):
+        previous = lines[index - 1]
+        gap = line.bbox.y0 - previous.bbox.y1
+        # A uniform baseline pitch can hide a paragraph break. Require a
+        # completed line, a first-line indent and a return to the text column.
+        restart = (
+            gap >= 0
+            and previous.bbox.x0 - left < INDENT_THRESHOLD_PT
+            and previous.text.rstrip().endswith((".", "!", "?"))
+            and line.bbox.x0 - left >= INDENT_THRESHOLD_PT
+            and index + 1 < len(lines)
+            and lines[index + 1].bbox.y0 >= line.bbox.y1
+            and lines[index + 1].bbox.x0 - left < INDENT_THRESHOLD_PT
+        )
+        if gap <= MAX_PARA_GAP_PT and not restart:
             groups[-1].append(line)
         else:
             groups.append([line])
@@ -221,6 +244,7 @@ def check_pdf_acknowledgements_indentation(
                     "page_number": str(page.page_number),
                     "issue_type": "acknowledgements_first_paragraph_indented",
                     "paragraph_index": "0",
+                    "bbox": format_bbox_detail(paragraphs[0][0].bbox),
                     "observed_x0": f"{first_x0:.1f}",
                     "expected_left_margin": f"{left_margin:.1f}",
                     "indent_delta_points": f"{delta_first:.1f}",
@@ -248,6 +272,7 @@ def check_pdf_acknowledgements_indentation(
                         "page_number": str(page.page_number),
                         "issue_type": "acknowledgements_subsequent_paragraph_not_indented",
                         "paragraph_index": str(idx),
+                        "bbox": format_bbox_detail(para[0].bbox),
                         "observed_x0": f"{para_x0:.1f}",
                         "expected_left_margin": f"{left_margin:.1f}",
                         "indent_delta_points": f"{delta:.1f}",
