@@ -726,6 +726,10 @@ _ISSUE_TEMPLATES: dict[tuple[str, str], str] = {
         "Verify that the opening Acknowledgments paragraphs thank the advisor and committee "
         "separately, in that order. Include support groups only where applicable."
     ),
+    ("P068", "approval_page_rank_order_review"): (
+        "A higher faculty rank on page {page} appears after a lower rank among "
+        "the NJIT committee members. Check the order against the approved roster."
+    ),
     ("P068", "approval_page_advisor_after_committee_member"): (
         "An explicitly identified advisor on page {page} appears after a committee member."
     ),

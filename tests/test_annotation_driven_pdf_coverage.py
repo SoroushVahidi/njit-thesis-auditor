@@ -440,3 +440,64 @@ def test_committee_university_location_review(
     if expected:
         assert reviews[0].details["triage_tier"] == "review"
         assert "city and state" in reviews[0].details["suggested_fix"]
+
+
+@pytest.mark.parametrize(
+    ("earlier", "later", "institution", "expected"),
+    [
+        ("Associate Professor", "Professor", "NJIT", True),
+        ("Assistant Professor", "Associate Professor", "NJIT", True),
+        ("Professor", "Associate Professor", "NJIT", False),
+        ("Assistant Professor", "Assistant Professor", "NJIT", False),
+        ("Visiting Professor", "Professor", "NJIT", False),
+        ("Associate Professor", "Professor", "Example College", False),
+        ("Associate Professor", "Professor Emeritus", "NJIT", False),
+    ],
+)
+def test_committee_rank_order_requires_two_explicit_internal_faculty_rows(
+    tmp_path: Path, earlier: str, later: str, institution: str, expected: bool,
+) -> None:
+    path = tmp_path / "ranks.pdf"
+    with fitz.open() as pdf:
+        page = pdf.new_page(width=612, height=792)
+        for y, text in [
+            (85, "APPROVAL PAGE"),
+            (135, "Dissertation Advisor"),
+            (150, "Assistant Professor, NJIT"),
+            (210, "Committee Member"),
+            (225, f"{earlier}, Department of Examples, NJIT"),
+            (285, "Committee Member"),
+            (300, f"{later}, Department of Examples, {institution}"),
+        ]:
+            page.insert_text((108, y), text, fontsize=12)
+        pdf.save(path)
+    findings = check_pdf_approval_page_committee_blocks(load_pdf_layout(str(path)))
+    reviews = [f for f in findings if f.details["issue_type"] == "approval_page_rank_order_review"]
+    assert len(reviews) == int(expected)
+    if expected:
+        assert reviews[0].rule_id == "P068"
+        assert reviews[0].details["triage_tier"] == "review"
+        assert len(reviews[0].details["highlight_bboxes"].split(" | ")) == 2
+        assert "rank" in reviews[0].details["suggested_fix"]
+
+
+def test_rank_review_uses_visible_word_separators_in_pdf_runs(tmp_path: Path) -> None:
+    path = tmp_path / "separators.pdf"
+    with fitz.open() as pdf:
+        page = pdf.new_page(width=612, height=792)
+        for y, text in [
+            (85, "APPROVAL PAGE"), (135, "Dissertation Advisor"),
+            (150, "Assistant Professor, NJIT"), (210, "Committee Member"),
+            (225, "Associate Professor, NJIT"), (285, "Committee Member"),
+            (300, "Professor, NJIT"),
+        ]:
+            page.insert_text((108, y), text, fontsize=12)
+        pdf.save(path)
+    model = load_pdf_layout(str(path))
+    for block in model.pages[0].text_blocks:
+        for line in block.lines:
+            if line.bbox.y0 > 100:
+                line.text_with_separators = line.text
+                line.text = line.text.replace(" ", "")
+    (review,) = check_pdf_approval_page_committee_blocks(model)
+    assert review.details["issue_type"] == "approval_page_rank_order_review"

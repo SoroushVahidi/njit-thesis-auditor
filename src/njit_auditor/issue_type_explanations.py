@@ -121,6 +121,7 @@ _ISSUE_TYPE_LABELS: dict[str, str] = {
     "references_justification_differs_from_body": "Reference justification differs from the body",
     "acknowledgements_group_order": "Acknowledgments groups out of order",
     "acknowledgements_group_order_review": "Human review of Acknowledgments organization",
+    "approval_page_rank_order_review": "Check committee rank order",
     "approval_page_advisor_after_committee_member": "Advisor listed after a committee member",
     "approval_page_njit_affiliation_after_external_member": "NJIT entry after external member",
     "approval_page_university_location_review": "Verify university location",
@@ -951,6 +952,10 @@ _RULE_ISSUE_EXPLANATIONS: dict[tuple[str, str], str] = {
         "Measured gaps between lines within reference entries are consistent "
         "with double spacing. Reviewer guidance specifies single spacing "
         "within each reference."
+    ),
+    ("P068", "approval_page_rank_order_review"): (
+        "Two consecutive NJIT faculty entries appear in ascending rank order. "
+        "Keep advisors first and verify the other faculty entries in descending rank order."
     ),
     ("P064", "references_inter_entry_spacing_too_tight"): (
         "Measured gaps between consecutive reference entries are close to the "

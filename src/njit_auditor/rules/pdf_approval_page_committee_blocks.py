@@ -312,6 +312,60 @@ def _member_fields(
     return fields
 
 
+def _printed_rank_review(page: PdfPage) -> list[AuditFinding]:
+    """Compare adjacent non-advisor members only on explicit NJIT faculty ranks."""
+    lines = sorted(
+        (line for block in page.text_blocks for line in block.lines if line.text.strip()),
+        key=lambda line: (line.bbox.y0, line.bbox.x0),
+    )
+    # Role labels and ranks can be split by PDF whitespace-only runs.
+    text = [" ".join((line.text_with_separators or line.text).split()) for line in lines]
+    starts = [i for i, value in enumerate(text) if _is_role_label_line(value)]
+    if len(starts) < _MIN_ROLE_LABELS or _mostly_single_token_noise(text):
+        return []
+    ranks = {"assistant": 1, "associate": 2, "full": 3}
+    previous: tuple[int, PdfTextLine] | None = None
+    for start, stop in zip(starts, starts[1:] + [len(lines)], strict=True):
+        role = text[start]
+        content = [
+            i for i in range(start + 1, stop)
+            if text[i].casefold() != "date" and not _is_signature_label(text[i])
+        ]
+        if (
+            len(content) != 1 or _advisor_role_present([role]) or _EXTERNAL_ROLE_RE.search(role)
+            or not re.search(r"\bcommittee member\b", role, re.I)
+        ):
+            previous = None
+            continue
+        index = content[0]
+        match = re.fullmatch(
+            r"(?:(assistant|associate|full) )?professor,(?: department of [^,]+,)? (.+)",
+            text[index], re.I,
+        )
+        if not match or not _INTERNAL_AFFILIATION_RE.fullmatch(match[2]):
+            previous = None
+            continue
+        rank = ranks[(match[1] or "full").casefold()]
+        if previous is not None and rank > previous[0]:
+            boxes = [format_bbox_detail(line.bbox) for line in (previous[1], lines[index])]
+            return [AuditFinding(
+                rule_id=_RULE_ID, severity=Severity.WARNING, page=page.page_number,
+                message="Review the order of the printed NJIT faculty ranks.",
+                details={
+                    "issue_type": "approval_page_rank_order_review",
+                    "triage_tier": "review",
+                    "bbox": boxes[1],
+                    "highlight_bboxes": " | ".join(boxes),
+                    "suggested_fix": (
+                        "Check the approved roster. Keep advisors first and list the other "
+                        "NJIT faculty members in descending order of rank."
+                    ),
+                },
+            )]
+        previous = rank, lines[index]
+    return []
+
+
 def _unqualified_university_line(block: list[PdfTextLine]) -> PdfTextLine | None:
     """A single faculty affiliation ends with the university, leaving no location."""
     content = [
@@ -446,12 +500,15 @@ def check_pdf_approval_page_committee_blocks(pdf_document: PdfDocument) -> list[
     else:
         return []
 
-    if len(body_lines) < _MIN_BODY_LINES or _mostly_single_token_noise(body_lines):
+    if len(body_lines) < _MIN_BODY_LINES:
         return []
 
+    # Check rank on the restored words, with its own role and noise checks.
+    # Keep the original evidence for the other committee findings.
+    rank_reviews = _printed_rank_review(page)
     role_label_count = sum(1 for line in body_lines if _is_role_label_line(line))
-    if role_label_count < _MIN_ROLE_LABELS:
-        return []
+    if _mostly_single_token_noise(body_lines) or role_label_count < _MIN_ROLE_LABELS:
+        return rank_reviews
 
     advisor_label_present = _advisor_role_present(body_lines)
     date_label_count = sum(1 for line in body_lines if _is_date_label(line))
@@ -508,4 +565,4 @@ def check_pdf_approval_page_committee_blocks(pdf_document: PdfDocument) -> list[
             )
         )
 
-    return findings
+    return findings + rank_reviews
