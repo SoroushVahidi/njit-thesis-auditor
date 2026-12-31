@@ -32,7 +32,7 @@ from njit_auditor.rules.pdf_headings import find_body_start_page
 from njit_auditor.rules.pdf_references_citations_structural import references_section_page_numbers
 
 # Level 2 and 3 are stand-alone bold headings.  Level 4 is run-in and Level 5
-# is italic, so their wrapped prose cannot safely be grouped as heading text.
+# is italic. Only measure a level-four wrap with a visible transition to prose.
 _NUMBERED_HEADING = re.compile(r"^\d+(?:\.\d+){1,2}(?:\.)?(?:\s+|$)")
 _CHAPTER_LABEL = re.compile(r"^CHAPTER\s*\d+$")
 _LEVEL_TWO_NUMBER = re.compile(r"^\d+\.\d+\.?$")
@@ -181,6 +181,29 @@ def _title_line(row: _Row) -> PdfTextLine | None:
     if len(row.lines) == 1 and _NUMBERED_HEADING.match(row.text):
         return row.lines[0] if _bold(row.lines[0]) else None
     return None
+
+
+def _level_four_wrap(anchor: _Row, following: _Row) -> PdfTextLine | None:
+    """Identify the end of a wrapped run-in title before regular prose."""
+    if len(anchor.lines) != 1 or len(following.lines) < 2:
+        return None
+    first = anchor.lines[0]
+    last, *prose = following.lines
+    if not _bold(first) or not _bold(last) or not last.text.strip().endswith("."):
+        return None
+    text = first.text_with_separators or join_content_span_texts(first.spans)
+    match = re.fullmatch(r"\d+(?:\.\d+){3}\.?\s+(.+)", text.strip())
+    if not match or not _is_qualified_heading(match[1]) or match[1].endswith("."):
+        return None
+    if (
+        not last.text.lstrip()[:1].islower()
+        or not prose[0].text.lstrip()[:1].isupper()
+        or prose[0].bbox.x0 <= last.bbox.x1
+        or any(span.bold for line in prose for span in line.spans if span.text.strip())
+        or not _is_qualified_heading(" ".join(line.text for line in prose))
+    ):
+        return None
+    return last
 
 
 def _same_center(first: BBox, second: BBox) -> bool:
@@ -446,6 +469,10 @@ def check_pdf_body_heading_spacing(pdf_doc: PdfDocument) -> list[AuditFinding]:
             if title is None and index:
                 title = _chapter_title(rows[index - 1], anchor, following)
                 centered = title is not None
+            last = _level_four_wrap(anchor, following) if title is None else None
+            if last is not None:
+                title = anchor.lines[0]
+                following = _Row((last,), last.bbox)
             if title is None or not _continuation_matches(
                 anchor, title, following, centered=centered,
             ):
@@ -465,6 +492,11 @@ def check_pdf_body_heading_spacing(pdf_doc: PdfDocument) -> list[AuditFinding]:
             if abs(pitch / size - prose_pitch / prose_size) > 0.15 * (prose_pitch / prose_size):
                 continue
             bbox = _union([title.bbox, following.bbox])
+            highlights = {}
+            if last is not None:
+                highlights["highlight_bboxes"] = " | ".join(
+                    format_bbox_detail(line.bbox) for line in (title, last)
+                )
             findings.append(AuditFinding(
                 rule_id="P023", severity=Severity.WARNING, page=page.page_number,
                 message=(
@@ -474,6 +506,7 @@ def check_pdf_body_heading_spacing(pdf_doc: PdfDocument) -> list[AuditFinding]:
                 details={
                     "issue_type": "multiline_body_heading_not_single_spaced",
                     "bbox": format_bbox_detail(bbox),
+                    **highlights,
                     "heading_pitch_pt": f"{pitch:.1f}",
                     "body_pitch_pt": f"{prose_pitch:.1f}",
                     "font_size_pt": f"{size:.1f}",

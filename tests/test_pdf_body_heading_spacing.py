@@ -392,3 +392,28 @@ def test_inline_math_still_requires_double_spaced_prose_samples() -> None:
     for line in doc.pages[0].text_blocks[-1].lines[4:]:
         line.baseline_y = None
     assert not check_pdf_body_heading_spacing(doc)
+
+
+def _run_in_wrap(*, pitch: float = 24, ending: str = "under varying conditions.",
+                 prose_bold: bool = False) -> PdfDocument:
+    doc = _document(pitch=pitch, heading_number="2.3.4.1", continuation=ending)
+    page = doc.pages[0]
+    page.text_blocks[1] = _block(_line("2.3.4.1 Synthetic title with many parts", 149, 540, 110))
+    page.text_blocks.insert(3, _block(_line(
+        "The experiment begins here", 280, 535, 110 + pitch,
+        bold=prose_bold, font="TestRegular",
+    )))
+    return doc
+
+
+def test_level_four_wrap_with_same_row_prose_targets_only_title() -> None:
+    (finding,) = check_pdf_body_heading_spacing(_run_in_wrap())
+    assert finding.details["highlight_bboxes"].endswith("149.0,134.0,255.0,146.0")
+    assert finding.details["bbox"] == "149.0,110.0,540.0,146.0"
+    assert finding.details["issue_type"] == "multiline_body_heading_not_single_spaced"
+
+
+def test_level_four_wrap_requires_period_and_transition_to_regular_prose() -> None:
+    assert not check_pdf_body_heading_spacing(_run_in_wrap(pitch=14))
+    assert not check_pdf_body_heading_spacing(_run_in_wrap(ending="without a period"))
+    assert not check_pdf_body_heading_spacing(_run_in_wrap(prose_bold=True))
