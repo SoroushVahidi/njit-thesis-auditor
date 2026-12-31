@@ -903,6 +903,9 @@ _EXPLANATION_TEMPLATES: dict[tuple[str, str], str] = {
         "Spacing between reference entries on this page appears inconsistent. "
         "Use uniform spacing between all reference entries."
     ),
+    ("P064", "references_heading_gap_missing"): (
+        "Leave a blank line after REFERENCES before the first entry."
+    ),
     ("P064", "references_entry_not_single_spaced"): (
         "Lines within one or more reference entries appear double-spaced. "
         "NJIT reviewer guidance asks for single spacing within each reference "

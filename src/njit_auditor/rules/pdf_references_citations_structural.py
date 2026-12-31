@@ -942,6 +942,44 @@ def _measured_pair(a: PdfTextLine, b: PdfTextLine) -> tuple[float, float] | None
     return pitch, size
 
 
+def _heading_gap_finding(
+    page: PdfPage, entries: list[list[PdfTextLine]], double_pitches: list[float],
+) -> AuditFinding | None:
+    """Check for a missing separator after the heading, independent of wrap spacing.
+
+    Require all internal steps to be measured and identical at reporting
+    precision. The opening must match that step while every entry separator
+    is larger. No absolute heading gap or single-line pitch is inferred.
+    """
+    heading = _page_heading(page)
+    if heading is None or heading[1] != "REFERENCES":
+        return None
+    if len(double_pitches) != sum(len(entry) - 1 for entry in entries):
+        return None
+    opening = _measured_pair(heading[0], entries[0][0])
+    if opening is None:
+        return None
+    pitch = round(opening[0], 1)
+    if any(round(step, 1) != pitch for step in double_pitches):
+        return None
+    for first, second in zip(entries, entries[1:]):
+        separator = _measured_pair(first[-1], second[0])
+        if separator is None or round(separator[0], 1) <= pitch:
+            return None
+    return AuditFinding(
+        rule_id=_RULE_ID, severity=Severity.WARNING, page=page.page_number,
+        message="The gap after REFERENCES matches one line within an entry.",
+        details={
+            "issue_type": "references_heading_gap_missing",
+            "bbox": format_bbox_detail(heading[0].bbox),
+            "heading_pitch_pt": f"{pitch:.1f}",
+            "entry_candidate_count": str(len(entries)),
+            "confidence": "medium",
+            "suggested_fix": "Leave a blank line after REFERENCES before the first entry.",
+        },
+    )
+
+
 def _check_spacing_pattern(
     section_pages: list[PdfPage], heading_page: int, heading_kw: str
 ) -> list[AuditFinding]:
@@ -1002,6 +1040,13 @@ def _check_spacing_pattern(
                     },
                 )
             )
+        if (
+            page.page_number == heading_page and entries[0][0] is rows[0]
+            and len(large) >= _MIN_MULTILINE_FOR_INDENT_CHECK
+        ):
+            gap = _heading_gap_finding(page, entries, large)
+            if gap is not None:
+                findings.append(gap)
         if len(single) < _MIN_MULTILINE_FOR_INDENT_CHECK:
             continue
         single_pitch = statistics.median(single)

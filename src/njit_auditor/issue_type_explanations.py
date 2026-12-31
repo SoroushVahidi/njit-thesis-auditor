@@ -139,6 +139,7 @@ _ISSUE_TYPE_LABELS: dict[str, str] = {
     "references_section_heading_not_detected": "References section heading not detected",
     "references_entry_indentation_inconsistent": "References entry indentation inconsistent",
     "references_entry_spacing_inconsistent": "References entry spacing inconsistent",
+    "references_heading_gap_missing": "Spacing after the references heading",
     "references_entry_not_single_spaced": "Reference entries not single-spaced",
     "references_inter_entry_spacing_too_tight": "Reference inter-entry spacing too tight",
     "toc_page_numbers_not_nondecreasing": "TOC page numbers not in ascending order",
@@ -985,6 +986,9 @@ _RULE_ISSUE_EXPLANATIONS: dict[tuple[str, str], str] = {
     ),
     ("P064", "references_entry_spacing_inconsistent"): (
         "This means spacing between reference entries appears inconsistent."
+    ),
+    ("P064", "references_heading_gap_missing"): (
+        "The gap after the heading is smaller than the gaps between references."
     ),
     ("P064", "references_entry_not_single_spaced"): (
         "Measured gaps between lines within reference entries are consistent "
