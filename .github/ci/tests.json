@@ -128,6 +128,7 @@
     "tests/test_p017_caption_highlight_support.py",
     "tests/test_p017_caption_separators.py",
     "tests/test_p017_caption_source_review.py",
+    "tests/test_p017_continued_table_titles.py",
     "tests/test_p017_figure_label_weight.py",
     "tests/test_p017_figure_type_size.py",
     "tests/test_p017_inline_table_title.py",
