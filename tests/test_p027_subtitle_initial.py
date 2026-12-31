@@ -71,3 +71,42 @@ def test_listed_level_three_colon_targets_subtitle_only(y: float) -> None:
 ])
 def test_subtitle_requires_exact_level_title_folio_and_plain_word(doc: PdfDocument) -> None:
     assert not [f for f in check_pdf_heading_level_styles(doc) if f.details["issue_type"] == _ISSUE]
+
+
+def _period_document(*, final: str = "measurements.", folio: str = "2") -> PdfDocument:
+    import pymupdf
+
+    from njit_auditor.pdf_layout import load_pdf_layout
+
+    with pymupdf.open() as source:
+        toc = source.new_page()
+        toc.insert_text((205, 85), "TABLE OF CONTENTS")
+        title = "Synthetic methods for repeated " + final
+        toc.insert_text((108, 165), f"1.2.3 {title.rstrip('.')} .......... {folio}")
+        chapter = source.new_page()
+        chapter.insert_text((210, 85), "CHAPTER 1 INTRODUCTION")
+        body = source.new_page()
+        body.insert_text((108, 320), "1.2.3", fontname="tibo", fontsize=12)
+        body.insert_text((162, 320), title, fontname="tibo", fontsize=12)
+        body.insert_text((108, 350), "This is the opening paragraph of the section.")
+        return load_pdf_layout(source.tobytes())
+
+
+def test_listed_level_three_heading_highlights_only_terminal_period() -> None:
+    doc = _period_document()
+    (finding,) = check_pdf_heading_level_styles(doc)
+    assert finding.rule_id == "P027" and finding.page == 3
+    assert finding.details["issue_type"] == "level3_terminal_period"
+    left, _, right, _ = map(float, finding.details["bbox"].split(","))
+    assert right - left == pytest.approx(3.0)
+    assert "period" in resolve_suggested_fix_for_display("P027", "level3_terminal_period")
+
+
+@pytest.mark.parametrize("doc", [
+    _period_document(final="measurements"), _period_document(final="U.S."),
+    _period_document(final="Jr."), _period_document(final="etc."),
+    _period_document(final="measurements..."), _period_document(folio="3"),
+])
+def test_level_three_period_requires_listed_unambiguous_ending(doc: PdfDocument) -> None:
+    assert not [f for f in check_pdf_heading_level_styles(doc)
+                if f.details["issue_type"] == "level3_terminal_period"]

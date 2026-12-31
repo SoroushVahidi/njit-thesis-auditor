@@ -267,6 +267,9 @@ _ISSUE_TEMPLATES: dict[tuple[str, str], str] = {
         "Sentence case is expected. NJIT requires Level 4 headings to use Sentence "
         "case, ending with a period."
     ),
+    ("P027", "level3_terminal_period"): (
+        "The Level 3 heading on page {page} ends with a period."
+    ),
     ("P027", "level3_subtitle_initial_lowercase"): (
         "The subtitle in this Level 3 heading starts with a lowercase letter."
     ),
@@ -971,6 +974,7 @@ _ISSUE_REMEDIATION_OVERRIDES: dict[tuple[str, str], str] = {
     ("P027", "level2_title_case_issue"): "Use title case for this Level 2 heading.",
     ("P027", "level3_sentence_case_issue"): "Use sentence case for this Level 3 heading.",
     ("P027", "level4_sentence_case_issue"): "Use sentence case for this Level 4 heading.",
+    ("P027", "level3_terminal_period"): "Remove the period at the end of this heading.",
     ("P027", "level3_subtitle_initial_lowercase"): (
         "Capitalize the first word after the colon."
     ),

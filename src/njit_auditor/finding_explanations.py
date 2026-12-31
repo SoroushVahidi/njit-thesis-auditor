@@ -372,6 +372,9 @@ _EXPLANATION_TEMPLATES: dict[tuple[str, str], str] = {
         "This explanation applies only to Level 4 — other heading levels use "
         "different capitalization rules."
     ),
+    ("P027", "level3_terminal_period"): (
+        "The Level 3 heading ends with a period. Omit the period on a stand-alone Level 3 heading."
+    ),
     ("P027", "level3_subtitle_initial_lowercase"): (
         "The subtitle in this Level 3 heading starts with a lowercase letter. "
         "Capitalize the first word after the colon."

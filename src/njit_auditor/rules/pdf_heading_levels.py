@@ -885,9 +885,50 @@ def _listed_sections(pdf_doc: PdfDocument) -> dict[int, set[str]]:
             if not folio or not re.fullmatch(r"[1-9]\d{0,3}", folio):
                 continue
             text = "".join(entry.cleaned_text.split()).removesuffix(folio).rstrip(".")
-            if ":" in text:
+            if ":" in text or _L3_RE.match(entry.cleaned_text):
                 titles.setdefault(start + int(folio) - 1, set()).add(text.casefold())
     return titles
+
+
+def _listed_terminal_period(
+    doc: PdfDocument, page: PdfPage, line: PdfTextLine, listed: set[str],
+) -> AuditFinding | None:
+    """Confirm the period itself on a stand-alone Level 3 heading."""
+    from njit_auditor.rules.pdf_indentation import _AMBIGUOUS_PERIOD_ENDING_RE
+
+    match = _L3_RE.fullmatch(line.text)
+    if (
+        not match or not re.search(r"\s[a-z]+\.$", line.text)
+        or _AMBIGUOUS_PERIOD_ENDING_RE.search(line.text)
+        or not _is_qualified_heading(match[2]) or _in_margin_zone(line, page.height)
+        or "".join(line.text[:-1].split()).casefold() not in listed
+        or not all(span.bold for span in line.spans if span.text.strip())
+        or page.page_rotation or page.is_visually_landscape
+    ):
+        return None
+    box = line.bbox
+    clip = (box.x0 - 1, box.y0 - 1, box.x1 + 1, box.y1 + 1)
+    try:
+        with open_pdf_source(doc.pdf_source) as source:
+            physical = source[page_identity(page).original_page_index]
+            blocks = physical.get_text("rawdict", clip=clip, flags=0)["blocks"]
+    except (OSError, RuntimeError, ValueError, IndexError):
+        return None
+    targets = [
+        char["bbox"] for block in blocks for row in block.get("lines", [])
+        for span in row["spans"] for char in span["chars"]
+        if char["c"] == "." and abs(char["bbox"][2] - box.x1) <= _SPLIT_BASELINE_TOLERANCE_PT
+    ]
+    if len(targets) != 1:
+        return None
+    left, top, right, bottom = targets[0]
+    return _finding(
+        page.page_number, issue_type="level3_terminal_period",
+        inferred_level="3", heading_pattern=match[1],
+        message="The Level 3 heading ends with a period.",
+        expected_or_reason="Remove the terminal period from this Level 3 heading.",
+        line_preview="", confidence="high", bbox=BBox(x0=left, y0=top, x1=right, y1=bottom),
+    )
 
 
 def _subtitle_initial(
@@ -948,6 +989,9 @@ def check_pdf_heading_level_styles(pdf_doc: PdfDocument) -> list[AuditFinding]:
         merged = _split_number_headings(page)
         if page.page_number in listed:
             for line in _split_number_headings(page, require_unique_title=True).values():
+                period = _listed_terminal_period(pdf_doc, page, line, listed[page.page_number])
+                if period is not None:
+                    findings.append(period)
                 issue = _subtitle_initial(page, line, listed[page.page_number], proper_nouns)
                 if issue is not None:
                     findings.append(issue)
