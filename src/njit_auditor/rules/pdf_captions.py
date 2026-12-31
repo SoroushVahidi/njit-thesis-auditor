@@ -657,6 +657,27 @@ def _figure_label_weight(
 class _InlineTableTitle(CaptionLine):
     """A complete bold title ending before regular prose on the same row."""
 
+    weight_box: BBox | None = None
+
+
+def _has_regular_table_peer(
+    page: PdfPage, number: str, listed: list[str], occupied: set[tuple[int, float, float]],
+) -> bool:
+    """Require another listed table on this page with bold confined to its label."""
+    for row in _collect_page_lines(page):
+        if (page.page_number, row.bbox.x0, row.bbox.y0) not in occupied:
+            continue
+        peer = _styled_caption_start(row)
+        if not peer or peer["label"].lower() != "table" or peer["number"] == number:
+            continue
+        start = next(i for i, span in enumerate(row.spans) if not span.bold)
+        if any(not span.font or span.bold or span.extracted_bold for span in row.spans[start:]):
+            continue
+        key = peer["number"] + "".join(peer["body"].split())
+        if any(entry.startswith(key) for entry in listed):
+            return True
+    return False
+
 
 def _inline_table_titles(
     document: PdfDocument, contexts: list[TocPageContext], known: list[CaptionLine],
@@ -719,7 +740,17 @@ def _inline_table_titles(
             if not any(entry.startswith(key) for entry in listed):
                 continue
             box = line.bbox.model_copy(update={"x1": last.bbox.x1})
-            titles.append(_InlineTableTitle(page.page_number, raw, "table", body, "body", box))
+            title = _InlineTableTitle(page.page_number, raw, "table", body, "body", box)
+            if _has_regular_table_peer(page, match["number"], listed, occupied):
+                # Highlight title words only if the number ends at a span boundary.
+                label = "".join(raw[:match.start("body")].split())
+                prefix = ""
+                for span in line.spans[:split]:
+                    if prefix == label:
+                        title.weight_box = box.model_copy(update={"x0": span.bbox.x0})
+                        break
+                    prefix += "".join(span.text.split())
+            titles.append(title)
     return titles
 
 
@@ -753,6 +784,20 @@ def check_pdf_captions(pdf_document: PdfDocument) -> list[AuditFinding]:
     for caption in captions:
         if caption.context in {"toc", "references"}:
             continue
+
+        if isinstance(caption, _InlineTableTitle) and caption.weight_box is not None:
+            findings.append(AuditFinding(
+                rule_id="P017", severity=Severity.WARNING, page=caption.page_number,
+                message="The title after the table number appears in bold.",
+                details={
+                    "issue_type": "table_title_bold",
+                    "caption_type": "table",
+                    "bbox": format_bbox_detail(caption.weight_box),
+                    "suggested_fix": (
+                        "Keep Table and its number bold. Use regular type for the title words."
+                    ),
+                },
+            ))
 
         if isinstance(caption, LogicalCaption) and not re.match(
             r"^(?:figure|fig\.)\s+[\d.]+\s*\(continued\)",

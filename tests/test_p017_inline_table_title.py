@@ -103,3 +103,54 @@ def test_correct_capitalization_still_checks_the_title_period() -> None:
 def test_abbreviated_ending_is_not_a_clear_title_boundary() -> None:
     doc = _sample(title="Measurements from the U.S.")
     assert not [f for f in check_pdf_captions(doc) if f.page == 2]
+
+
+def _with_peer() -> PdfDocument:
+    doc = _sample()
+    peer = _line("Table 2.3 Additional Samples", 130)
+    peer.spans = [
+        PdfTextSpan(
+            text="Table 2.3", font="Times-Bold", bold=True, size=12,
+            bbox=BBox(x0=108, y0=130, x1=155, y1=142),
+        ),
+        PdfTextSpan(
+            text="Additional Samples", font="Times-Roman", size=12,
+            bbox=BBox(x0=160, y0=130, x1=266, y1=142),
+        ),
+    ]
+    doc.pages[1].text_blocks[0].lines.append(peer)
+    return doc
+
+
+def test_regular_listed_peer_confirms_bold_title_but_not_label_or_note() -> None:
+    findings = [f for f in check_pdf_captions(_with_peer()) if f.page == 2]
+    assert sorted(f.details["issue_type"] for f in findings) == [
+        "possible_title_case_issue", "table_title_bold", "unexpected_terminal_period",
+    ]
+    weight, = [f for f in findings if f.details["issue_type"] == "table_title_bold"]
+    assert weight.rule_id == "P017"
+    assert weight.details["bbox"] == "160.0,210.0,406.0,222.0"
+    assert "regular" in weight.details["suggested_fix"]
+
+
+@pytest.mark.parametrize("case", [
+    "other-page", "different-entry", "unknown-peer", "bold-peer", "unsplit-label",
+])
+def test_no_weight_inference_without_a_clear_local_contrast(case: str) -> None:
+    doc = _with_peer()
+    rows = doc.pages[1].text_blocks[0].lines
+    target, peer = rows
+    if case == "other-page":
+        doc.pages.append(_page(3, [rows.pop()]))
+    elif case == "different-entry":
+        doc.pages[0].text_blocks[0].lines[-1] = _line("2.3 Other Samples ........ 8", 154)
+    elif case == "unknown-peer":
+        peer.spans[-1].font = None
+    elif case == "bold-peer":
+        peer.spans[-1].extracted_bold = True
+    elif case == "unsplit-label":
+        target.spans[1].text += " " + target.spans.pop(2).text
+    findings = [f for f in check_pdf_captions(doc) if f.page == 2]
+    assert sorted(f.details["issue_type"] for f in findings) == [
+        "possible_title_case_issue", "unexpected_terminal_period",
+    ]

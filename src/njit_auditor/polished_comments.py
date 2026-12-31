@@ -508,6 +508,9 @@ _ISSUE_TEMPLATES: dict[tuple[str, str], str] = {
     ("P017", "figure_description_small_type"): (
         "The figure description on page {page} appears smaller than its number."
     ),
+    ("P017", "table_title_bold"): (
+        "The title after the table number on page {page} appears in bold."
+    ),
     ("P017", "figure_label_not_bold"): (
         "The figure label and number on page {page} appear to be in regular type."
     ),
