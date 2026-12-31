@@ -29,7 +29,7 @@ from statistics import median
 
 from njit_auditor.models import AuditFinding, Severity
 from njit_auditor.pdf_layout import join_content_span_texts
-from njit_auditor.pdf_models import BBox, PdfDocument, format_bbox_detail
+from njit_auditor.pdf_models import BBox, PdfDocument, PdfPage, format_bbox_detail
 from njit_auditor.rules.pdf_heading_levels import (
     _BODY_WORD_RE,
     _document_proper_nouns,
@@ -474,6 +474,100 @@ _LIST_ENTRY_NUMBER_RE = re.compile(
 )
 
 
+def _opening_table_title(page: PdfPage) -> tuple[str, str] | None:
+    """Read a complete opening title only when a ruled table follows the block."""
+    from njit_auditor.rules.pdf_captions import CAPTION_START_RE, normalize_caption_candidate_text
+    from njit_auditor.rules.pdf_table_regions import (
+        TABLE_RULE_EDGE_TOLERANCE_PT,
+        TABLE_RULE_TOP_GAP_PT,
+        _has_columns,
+        aligned_table_rules,
+    )
+    from njit_auditor.rules.pdf_toc_alignment import _line_text_for_toc
+
+    if page.page_rotation or page.is_visually_landscape or len(page.horizontal_rules) < 3:
+        return None
+    first = min(page.text_blocks, key=lambda b: b.bbox.y0, default=None)
+    if first is None or len(first.lines) < 2:
+        return None
+    text = " ".join(_line_text_for_toc(line) for line in first.lines)
+    match = CAPTION_START_RE.fullmatch(normalize_caption_candidate_text(text))
+    if not match or match["label"].lower() != "table":
+        return None
+    for group in aligned_table_rules(page.horizontal_rules):
+        if len(group) < 3:
+            continue
+        top, separator, *rest = sorted(group, key=lambda rule: rule.y0)
+        if not -TABLE_RULE_EDGE_TOLERANCE_PT <= top.y0 - first.bbox.y1 <= TABLE_RULE_TOP_GAP_PT:
+            continue
+        cells = [
+            line for block in page.text_blocks for line in block.lines
+            if top.y0 < line.bbox.y0 < rest[-1].y0 and top.x0 <= line.bbox.x0 < top.x1
+        ]
+        header = [line for line in cells if line.bbox.y0 < separator.y0]
+        if _has_columns(header) and len(cells) > len(header):
+            return match["number"], match["body"]
+    return None
+
+
+def _restore_ruled_table_entries(
+    document: PdfDocument, context: TocPageContext, entries: list[TocEntryLine],
+) -> None:
+    """Restore a dropped right-hand fragment in this check's local list rows."""
+    from njit_auditor.rules.pdf_page_numbers import (
+        detect_page_number_candidates,
+        is_plausible_page_number_candidate,
+    )
+    from njit_auditor.rules.pdf_toc_alignment import (
+        TOC_ENTRY_MAX_LEFT_FRACTION,
+        _assemble_same_baseline_toc_rows,
+        _line_text_for_toc,
+    )
+
+    # Keep margin notes excluded unless the entire reconstructed title is
+    # independently present above a table on the unique printed page.
+    folios: dict[str, list[int]] = {}
+    for candidate in detect_page_number_candidates(document):
+        if candidate.number_style == "arabic" and is_plausible_page_number_candidate(candidate):
+            folios.setdefault(candidate.text.strip(), []).append(candidate.page_number)
+    pages = {page.page_number: page for page in document.pages}
+    for entry in entries:
+        folio = entry.page_number_token
+        if not entry.is_wrapped or not folio or len(folios.get(folio, [])) != 1:
+            continue
+        page_number = folios[folio][0]
+        if page_number <= context.page.page_number:
+            continue
+        caption = _opening_table_title(pages[page_number])
+        if caption is None:
+            continue
+        number, title = caption
+        prefix = _LIST_ENTRY_NUMBER_RE.match(entry.cleaned_text)
+        if not prefix or prefix[0] != number:
+            continue
+        box = entry.line.bbox
+        lines = [
+            line for block in context.page.text_blocks for line in block.lines
+            if box.y0 <= line.bbox.y0 and line.bbox.y1 <= box.y1
+            and box.x0 <= line.bbox.x0 and line.bbox.x1 <= box.x1
+        ]
+        if not any(
+            line.bbox.x0 >= context.page.width * TOC_ENTRY_MAX_LEFT_FRACTION
+            and any(char.isalpha() for char in line.text)
+            for line in lines
+        ):
+            continue
+        rows = _assemble_same_baseline_toc_rows(lines)
+        full = normalize_title_text(" ".join(_line_text_for_toc(row) for row in rows))
+        if not full.startswith(number + " ") or not full.endswith(folio):
+            continue
+        listed = full[len(number):].removesuffix(folio).rstrip(" .")
+        # Wrapping can glue words or omit the body's terminal period.
+        # Preserve the list's own word boundaries, case and punctuation.
+        if "".join(listed.split()) == "".join(title.removesuffix(".").split()):
+            entry.cleaned_text = full
+
+
 def _group_wrapped_list_entries(
     entries: list[TocEntryLine],
 ) -> list[tuple[int, TocEntryLine, list[TocEntryLine]]]:
@@ -732,6 +826,8 @@ def check_pdf_toc_list_formatting(pdf_document: PdfDocument) -> list[AuditFindin
     captions: dict[tuple[str, str], tuple[str, str]] | None = None
     for context in contexts:
         entries = extract_toc_logical_entry_lines(context)
+        if context.page_type == "list_of_tables" and any(e.is_wrapped for e in entries):
+            _restore_ruled_table_entries(pdf_document, context, entries)
         if context.page_type == "table_of_contents":
             if proper_nouns is None:
                 proper_nouns = _document_proper_nouns(pdf_document)
