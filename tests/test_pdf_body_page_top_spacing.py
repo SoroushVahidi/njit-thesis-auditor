@@ -311,3 +311,26 @@ def test_body_block_requires_unambiguous_physical_reference(case: str) -> None:
         peer.page_number = 4
         doc.pages.append(peer)
     assert check_pdf_body_page_top_spacing(doc) == []
+
+
+@pytest.mark.parametrize("case", ["paragraph", "flush", "continuation", "pitch", "bold"])
+def test_early_break_before_indented_body_paragraph(tmp_path: Path, case: str) -> None:
+    path = tmp_path / "paragraph.pdf"
+    _paragraph_end_document(path, "early")
+    with pymupdf.open(path) as pdf:
+        pdf.delete_page(2)
+        page = pdf.new_page(width=612, height=792)
+        _line(page, 85, PROSE[1])
+        _line(page, 109, PROSE[2])
+        _line(page, 133, PROSE[1] if case == "continuation" else PROSE[0],
+              x=108 if case == "flush" else 144, font="tibo" if case == "bold" else "tiro")
+        _line(page, 157 if case != "pitch" else 161, PROSE[1])
+        _line(page, 181, PROSE[2])
+        model = load_pdf_layout(pdf.tobytes())
+    found = check_pdf_body_page_top_spacing(model)
+    if case == "paragraph":
+        (warning,) = found
+        assert warning.page == 2 and warning.details["issue_type"] == _EARLY_BREAK
+        assert warning.details["body_line_pitch_pt"] == "24.0"
+    else:
+        assert found == []

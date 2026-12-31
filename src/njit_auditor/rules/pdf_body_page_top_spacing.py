@@ -17,6 +17,7 @@ from njit_auditor.rules.pdf_captions import CAPTION_START_RE, normalize_caption_
 from njit_auditor.rules.pdf_headings import _is_bold_line, _line_centered, find_body_start_page
 from njit_auditor.rules.pdf_indentation import (
     EXPECTED_NORMAL_INDENT_PT,
+    _is_likely_expected_indent,
     _is_named_heading_line,
     _is_section_heading_line,
     _is_usable_paragraph_line,
@@ -246,21 +247,38 @@ def _source_confirms_blank_line(
     return bool(pixels.width and pixels.height) and min(pixels.samples) >= 250
 
 
+def _new_paragraph_after_pair(page: PdfPage, rows: list[PdfTextLine]) -> bool:
+    """Confirm an indented third line and two subsequent lines back at the gutter."""
+    if len(rows) < 5 or not rows[2].text[:1].isupper():
+        return False
+    prose = [_prose(row, page) for row in rows[:5]]
+    if any(line is None for line in prose):
+        return False
+    first, last, start, second, third = (line for line in prose if line is not None)
+    pitch = last.baseline - first.baseline
+    gutter = first.line.bbox.x0
+    return (
+        _is_likely_expected_indent(start.line.bbox.x0 - gutter)
+        and all(_near(line.line.bbox.x0, gutter) for line in (second, third))
+        and all((line.font, line.size) == (first.font, first.size)
+                for line in (start, second, third))
+        and all(_near(b.baseline - a.baseline, pitch)
+                for a, b in pairwise((last, start, second, third)))
+    )
+
+
 def _early_paragraph_break(
     source: str | bytes, previous: PdfPage, page: PdfPage, rows: list[PdfTextLine],
 ) -> AuditFinding | None:
-    """Check two concluding lines directly before a numbered subsection.
+    """Check two concluding lines before a confirmed paragraph or subsection.
 
     A chapter start or a float can require a break. Here the same paragraph
-    resumes at the next top margin and finishes before a new Level 3 heading.
+    resumes at the next top margin and finishes before a distinct new block.
     """
     from njit_auditor.rules.pdf_body_heading_spacing import _appears_blank
 
     if (
-        len(rows) < 4 or not re.fullmatch(r"\d+\.\d+\.\d+", rows[2].text.strip())
-        or not _near(rows[2].bbox.y0, rows[3].bbox.y0)
-        or rows[2].bbox.x1 >= rows[3].bbox.x0
-        or not all(line.spans and all(s.bold for s in line.spans) for line in rows[2:4])
+        len(rows) < 4
         or not rows[0].text.lstrip()[:1].islower()
         or not rows[1].text.lstrip()[:1].islower() or not rows[1].text.rstrip().endswith(".")
         or rows[0].text.rstrip().endswith((".", "!", "?"))
@@ -273,6 +291,14 @@ def _early_paragraph_break(
         or previous.text_extraction_unavailable or previous.page_rotation
         or previous.is_visually_landscape
     ):
+        return None
+    heading = (
+        re.fullmatch(r"\d+\.\d+\.\d+", rows[2].text.strip())
+        and _near(rows[2].bbox.y0, rows[3].bbox.y0)
+        and rows[2].bbox.x1 < rows[3].bbox.x0
+        and all(line.spans and all(s.bold for s in line.spans) for line in rows[2:4])
+    )
+    if not heading and not _new_paragraph_after_pair(page, rows):
         return None
     ending = _reading_order(previous)
     if len(ending) < 3 or ending[-1].text.rstrip().endswith((".", "!", "?")):
