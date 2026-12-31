@@ -131,6 +131,7 @@
     "tests/test_p017_figure_label_weight.py",
     "tests/test_p017_figure_type_size.py",
     "tests/test_p017_inline_table_title.py",
+    "tests/test_p017_leading_figure_credit.py",
     "tests/test_p017_split_table_label.py",
     "tests/test_p018_bracketed_figure_standalone_folio.py",
     "tests/test_p018_figure_integer_wrap_folio.py",
