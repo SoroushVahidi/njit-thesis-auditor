@@ -50,6 +50,9 @@ _DAY_EVENT = re.compile(
     r"\b(?:conference|symposium|workshop|proceedings|meeting|congress|presented|"
     r"submitted|modified|downloaded|visited|viewed|accepted)\b", re.I,
 )
+_PREPRINT_HISTORY = re.compile(
+    r"\bpreprint\b[^.!?]*\.\s+[^.!?]*\bunder (?:peer )?review\b[^.!?]*\.\s*$", re.I,
+)
 _PERIODICAL_NUMBER = re.compile(
     r"\b(?:\d{1,4}, \d{1,4}|article [a-z]{0,8}\d{1,12}(?:\.\d+)?) $", re.I,
 )
@@ -74,6 +77,10 @@ def _publication_day(match: re.Match[str], before: str, after: str) -> bool:
     if not 1 <= int(match["day"]) <= calendar.monthrange(int(match["year"]), month)[1]:
         return False
     if any(pattern.search(before) for pattern in (_IDENTIFIER, _DISTINCT_DATE_CONTEXT, _DAY_EVENT)):
+        return False
+    # A preprint followed by a separate submission status describes two
+    # events. Their years can coincide without repeating one publication date.
+    if _PREPRINT_HISTORY.search(before):
         return False
     has_source = _TITLE_BOUNDARY.search(before) is not None
     if _PERIODICAL_NUMBER.search(before):
