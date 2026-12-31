@@ -254,6 +254,7 @@
     "tests/test_standalone_folio_ownership.py",
     "tests/test_student_location_text_no_duplication.py",
     "tests/test_student_pdf_report.py",
+    "tests/test_student_report_marker_placement.py",
     "tests/test_student_warning_clarity_batch1.py",
     "tests/test_student_wording_usability.py",
     "tests/test_sub_page_location_labels.py",
