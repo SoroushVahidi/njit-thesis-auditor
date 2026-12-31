@@ -784,7 +784,12 @@ _EXPLANATION_TEMPLATES: dict[tuple[str, str], str] = {
         "question mark, or exclamation point, to every figure description in the "
         "List of Figures."
     ),
-    # --- P043 acknowledgements indentation ---
+    # --- P043 acknowledgements ---
+    ("P043", "acknowledgements_group_order_review"): (
+        "Check the opening paragraphs for separate thanks to the advisor first and "
+        "the committee second. Acknowledge other support where applicable and "
+        "place personal thanks last."
+    ),
     ("P043", "acknowledgements_first_paragraph_indented"): (
         "The first paragraph on the Acknowledgements page appears to be "
         "indented. Remove any first-line indent from the first "
@@ -846,6 +851,14 @@ _EXPLANATION_TEMPLATES: dict[tuple[str, str], str] = {
     ),
     ("P055", "body_figure_reference_abbreviated"): (
         "Use the full word 'Figure' before the number in this body reference."
+    ),
+    ("P055", "lot_repeated_table_label"): (
+        "The column heading already identifies the table numbers. Remove only the "
+        "repeated word 'Table' before those numbers. Keep the heading and body captions."
+    ),
+    ("P055", "lof_repeated_figure_label"): (
+        "The column heading already identifies the figure numbers. Remove only the "
+        "repeated word 'Figure' before those numbers. Keep the heading and body captions."
     ),
     # --- P058/P060 TOC ordering ---
     ("P058", "toc_page_numbers_not_nondecreasing"): (
@@ -918,6 +931,11 @@ _EXPLANATION_TEMPLATES: dict[tuple[str, str], str] = {
         "multi-page run. Verify cross-page numbering continuity in the TOC."
     ),
     # --- P064 references structural (issue-specific) ---
+    ("P064", "references_justification_differs_from_body"): (
+        "Several wrapped reference lines have uneven right edges while the body is "
+        "justified. Match the body alignment, keep hanging indents and allow final lines "
+        "to end early."
+    ),
     ("P064", "references_section_heading_not_detected"): (
         "No recognized REFERENCES or BIBLIOGRAPHY section heading was detected. "
         "Add a REFERENCES heading before the reference list."
@@ -987,6 +1005,10 @@ _EXPLANATION_TEMPLATES: dict[tuple[str, str], str] = {
         "The Approval Page appears to have too few signature/date structural blocks "
         "for the committee entries present. Add the required signature/date "
         "structural block for each committee entry on the Approval Page."
+    ),
+    ("P068", "approval_page_njit_abbreviation_review"): (
+        "The committee affiliations spell out the institution name. Use NJIT only if "
+        "the approved wording calls for the abbreviation in those entries."
     ),
 }
 
@@ -2112,6 +2134,14 @@ def _build_explanation_text(
     page: int | None,
 ) -> str:
     effective_issue_type = _resolve_issue_type(rule_id, issue_type, details)
+    if (
+        rule_id == "P043" and effective_issue_type == "acknowledgements_group_order_review"
+        and details.get("personal_recipients") == "true"
+    ):
+        return (
+            "An opening paragraph appears to combine academic and personal thanks. "
+            "Check whether personal thanks belong in a separate paragraph at the end."
+        )
     if rule_id == "P062" and effective_issue_type == P062_ISSUE:
         if pair := describe_p062_pair(details):
             return pair
