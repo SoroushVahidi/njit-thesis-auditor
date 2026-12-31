@@ -63,6 +63,7 @@ _ISSUE_TYPE_LABELS: dict[str, str] = {
     "excessive_line_gap": "Excessive line gap",
     "early_break_in_continuing_paragraph": "Early page break within a paragraph",
     "blank_line_above_continuing_body_text": "Blank line above continuing body text",
+    "blank_line_above_body_block": "Blank line at the top of a body page",
     "excessive_paragraph_gap": "Excessive paragraph gap",
     "suspicious_heading_blank_gap": "Suspicious heading blank gap",
     # Abstract
@@ -420,6 +421,10 @@ _RULE_ISSUE_EXPLANATIONS: dict[tuple[str, str], str] = {
     ("P023", "blank_line_above_level_three_heading"): (
         "Nearby prose lines indicate that there is room for an extra blank line above "
         "this level-three heading. Remove the blank line above the heading."
+    ),
+    ("P016", "blank_line_above_body_block"): (
+        "An empty line occupies the usual starting position for body text. "
+        "Check for an extra paragraph or manual spacing at the top of the page."
     ),
     ("P016", "early_break_in_continuing_paragraph"): (
         "The paragraph continues for two lines on the next page, "

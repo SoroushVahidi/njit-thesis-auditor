@@ -1,4 +1,4 @@
-"""Detect corroborated gaps in continuing prose at a page boundary (P016)."""
+"""Detect corroborated gaps at body page boundaries (P016)."""
 
 from __future__ import annotations
 
@@ -14,8 +14,9 @@ from njit_auditor.models import AuditFinding, Severity
 from njit_auditor.pdf_layout import open_pdf_source
 from njit_auditor.pdf_models import BBox, PdfDocument, PdfPage, PdfTextLine, format_bbox_detail
 from njit_auditor.rules.pdf_captions import CAPTION_START_RE, normalize_caption_candidate_text
-from njit_auditor.rules.pdf_headings import find_body_start_page
+from njit_auditor.rules.pdf_headings import _is_bold_line, _line_centered, find_body_start_page
 from njit_auditor.rules.pdf_indentation import (
+    EXPECTED_NORMAL_INDENT_PT,
     _is_named_heading_line,
     _is_section_heading_line,
     _is_usable_paragraph_line,
@@ -25,6 +26,7 @@ from njit_auditor.rules.pdf_margins import (
     BOTTOM_MARGIN_PT,
     LEFT_MARGIN_PT,
     OVERFLOW_TOLERANCE_PT,
+    RIGHT_MARGIN_PT,
     TOP_MARGIN_PT,
 )
 from njit_auditor.rules.pdf_page_numbers import PAGE_NUM_RE
@@ -317,13 +319,169 @@ def _early_paragraph_break(
     )
 
 
+@dataclass(frozen=True)
+class _BlockStart:
+    page: PdfPage
+    line: PdfTextLine
+    baseline: float
+    size: float
+    kind: str
+    pitch: float | None
+    table_gap: float | None = None
+
+
+def _block_start(page: PdfPage, rows: list[PdfTextLine]) -> _BlockStart | None:
+    """Separate new sections, attached table titles and indented prose from continuations."""
+    if len(rows) < 2:
+        return None
+    first = rows[0]
+    span = next((s for s in first.spans if s.text.strip()), None)
+    baseline = first.baseline_y
+    if (
+        span is None or not span.size or baseline is None
+        or first.line_dir != (1.0, 0.0) or first.wmode != 0
+        or not TOP_MARGIN_PT < first.bbox.y0 < baseline <= first.bbox.y1
+        or baseline >= rows[1].bbox.y0
+    ):
+        return None
+    size = span.size
+    gutter = _near(first.bbox.x0, LEFT_MARGIN_PT)
+    caption = CAPTION_START_RE.match(normalize_caption_candidate_text(first.text))
+    if caption:
+        if not (gutter and span.bold and caption["label"].lower() == "table"):
+            return None
+        rules = sorted(
+            (rule for rule in page.horizontal_rules
+             if _near(rule.x0, first.bbox.x0) and rule.y0 > first.bbox.y1),
+            key=lambda rule: rule.y0,
+        )
+        if len(rules) < 2 or not _near(rules[0].x1, rules[1].x1):
+            return None
+        # A second line above the top rule must be a single-spaced wrap.
+        end = first.bbox.y1
+        title_pitch = None
+        if rows[1].bbox.y0 < rules[0].y0:
+            following = rows[1]
+            if (
+                following.baseline_y is None or not _near(following.bbox.x0, first.bbox.x0)
+                or following.bbox.y1 >= rules[0].y0
+            ):
+                return None
+            end = following.bbox.y1
+            title_pitch = 2 * (following.baseline_y - baseline)
+        return _BlockStart(page, first, baseline, size, "table", title_pitch, rules[0].y0 - end)
+
+    if re.match(r"^\d+\.\d+(?:\.\d+)?\s+[A-Za-z]", first.text.strip()):
+        if not _is_bold_line(first):
+            return None
+        kind = "section"
+        start = 2 if _is_bold_line(rows[1]) else 1
+    elif (
+        _near(first.bbox.x0, LEFT_MARGIN_PT + EXPECTED_NORMAL_INDENT_PT)
+        and first.text[:1].isupper() and _prose(first, page)
+    ):
+        kind = "paragraph"
+        start = 1
+    else:
+        return None
+    opening = _opening(page, rows[start:])
+    if opening is None:
+        return None
+    prose, pitch, _ = opening
+    last = rows[start - 1].baseline_y
+    if (
+        last is None or not _near(prose.baseline - last, pitch)
+        or not _near(prose.line.bbox.x0, LEFT_MARGIN_PT) or not _near(size, prose.size)
+        or (start == 2 and not (_near(last - baseline, pitch) or _near(last - baseline, pitch / 2)))
+    ):
+        return None
+    return _BlockStart(page, first, baseline, size, kind, pitch)
+
+
+def _verified_block_gap(
+    source: pymupdf.Document, block: _BlockStart, top: float, pitch: float,
+) -> AuditFinding | None:
+    """Require an explicit empty baseline at the document's observed body origin."""
+    page, first = block.page, block.line
+    index = page_identity(page).original_page_index
+    if not 0 <= index < len(source):
+        return None
+    physical = source[index]
+    if (
+        physical.rotation or physical.rect.width != page.width
+        or physical.rect.height != page.height
+    ):
+        return None
+    if block.table_gap is not None and block.table_gap > pitch:
+        return None
+    origins = [LEFT_MARGIN_PT]
+    if block.kind == "section":
+        right = page.width - RIGHT_MARGIN_PT
+        if _line_centered(first, LEFT_MARGIN_PT, right):
+            origins.append((LEFT_MARGIN_PT + right) / 2)
+    markers = sorted(
+        (chars[0][2][1], span["font"], span["bbox"][1])
+        for span in physical.get_texttrace()
+        if span["dir"] == (1.0, 0.0) and span["wmode"] == 0 and span["type"] == 0
+        and span["opacity"] == 1 and _near(span["size"], block.size)
+        and (chars := span["chars"]) and chars[0][2][1] < first.bbox.y0
+        and any(_near(chars[0][2][0], x) for x in origins)
+        and all(_near(c[2][1], chars[0][2][1]) and chr(c[0]).isspace() for c in chars)
+    )
+    if (
+        not markers or not _near(markers[0][0], top)
+        or abs(markers[0][2] - TOP_MARGIN_PT) > OVERFLOW_TOLERANCE_PT
+    ):
+        return None
+    if len(markers) == 1:
+        if (
+            block.kind == "paragraph" or not _near(block.baseline - top, pitch)
+            or markers[0][1] != first.spans[0].font
+        ):
+            return None
+    elif len(markers) == 2:
+        # Two empty rows can include paragraph spacing before the next block.
+        # Verify a single-spaced step and at least a full body pitch in total.
+        step = markers[1][0] - top
+        remaining = block.baseline - markers[1][0]
+        if (
+            markers[0][1] != markers[1][1] or block.baseline - top < pitch
+            or not _near(min(step, remaining), pitch / 2)
+        ):
+            return None
+    else:
+        return None
+    clip = pymupdf.Rect(0, 0, page.width, first.bbox.y0 - 1)
+    pixels = physical.get_pixmap(
+        matrix=pymupdf.Matrix(2, 2), colorspace=pymupdf.csGRAY, clip=clip, annots=False,
+    )
+    if not pixels.width or not pixels.height or min(pixels.samples) < 250:
+        return None
+    return AuditFinding(
+        rule_id="P016", severity=Severity.WARNING, page=page.page_number,
+        message="An empty line appears before the first body block on this page.",
+        details={
+            "issue_type": "blank_line_above_body_block",
+            "bbox": format_bbox_detail(first.bbox),
+            "block_kind": block.kind,
+            "blank_baseline_pt": f"{top:.1f}",
+            "first_text_baseline_pt": f"{block.baseline:.1f}",
+            "body_line_pitch_pt": f"{pitch:.1f}",
+            "confidence": "high",
+            "_preserve_prior_finding_ids": "true",
+        },
+    )
+
+
 def check_pdf_body_page_top_spacing(pdf_doc: PdfDocument) -> list[AuditFinding]:
-    """Report verified page-boundary gaps in continuing body prose."""
+    """Report verified page-boundary gaps in body matter."""
     body_start = find_body_start_page(pdf_doc)
     if body_start is None:
         return []
     reference_pages = references_section_page_numbers(pdf_doc)
     candidates = []
+    starts: list[_BlockStart] = []
+    references: dict[tuple[float, float, float], set[tuple[float, float]]] = {}
     findings: list[AuditFinding] = []
     for previous, page in pairwise(pdf_doc.pages):
         if (
@@ -344,19 +502,45 @@ def check_pdf_body_page_top_spacing(pdf_doc: PdfDocument) -> list[AuditFinding]:
             early = _early_paragraph_break(pdf_doc.pdf_source, previous, page, rows)
             if early is not None:
                 findings.append(early)
+            elif block := _block_start(page, rows):
+                starts.append(block)
             continue
         first, pitch, opening_bottom = opening
+        if (
+            _near(first.line.bbox.x0, LEFT_MARGIN_PT)
+            and TOP_MARGIN_PT < first.baseline <= TOP_MARGIN_PT + first.size
+        ):
+            key = page.width, page.height, first.size
+            references.setdefault(key, set()).add((first.baseline, pitch))
         baseline = _reference_baseline(previous, page, first, pitch)
         if baseline is not None:
             candidates.append((page, first, pitch, baseline, opening_bottom))
 
-    if not candidates:
+    if not candidates and not (starts and references):
         return findings
     try:
         source = open_pdf_source(pdf_doc.pdf_source)
     except (OSError, RuntimeError, ValueError):
         return findings
     with source:
+        for block in starts:
+            key = block.page.width, block.page.height, block.size
+            matches = [
+                (top, pitch) for top, pitch in references.get(key, set())
+                if (block.pitch is None or _near(block.pitch, pitch))
+                and pitch - _POSITION_TOLERANCE_PT <= block.baseline - top < 2 * pitch
+            ]
+            if not matches:
+                continue
+            top, pitch = min(matches)
+            if any(not _near(y, top) or not _near(p, pitch) for y, p in matches):
+                continue
+            try:
+                gap = _verified_block_gap(source, block, top, pitch)
+            except (OSError, RuntimeError, ValueError, IndexError):
+                continue
+            if gap is not None:
+                findings.append(gap)
         for page, first, pitch, baseline, opening_bottom in candidates:
             try:
                 confirmed = _source_confirms_blank_line(

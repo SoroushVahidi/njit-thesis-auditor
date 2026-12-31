@@ -208,3 +208,106 @@ def test_projected_line_descent_inside_existing_margin_allowance(tmp_path: Path)
     _paragraph_end_document(path, "inside")
     (finding,) = check_pdf_body_page_top_spacing(load_pdf_layout(str(path)))
     assert finding.details["issue_type"] == _EARLY_BREAK
+
+
+def _block_opening(case: str) -> bytes:
+    with pymupdf.open() as pdf:
+        chapter = pdf.new_page(width=612, height=792)
+        _line(chapter, 85, "CHAPTER 1 INTRODUCTION", x=222, font="tibo")
+        if case != "no-peer":
+            peer = pdf.new_page(width=612, height=792)
+            for i, text in enumerate(PROSE):
+                _line(peer, 83 + i * BODY_PITCH, text)
+        page = pdf.new_page(width=612, height=792)
+        if case != "missing-marker":
+            _line(page, 83 if case != "wrong-baseline" else 90, " ",
+                  x=324 if case == "center-marker" else 200 if case == "wrong-column" else 108,
+                  font="tibo" if case != "wrong-font" else "helv")
+        first = 109
+        if case == "two-markers":
+            _line(page, 112, " ", font="tibo")
+            first = 125
+        if case == "ink":
+            page.draw_line((100, 89), (410, 89), width=1)
+        if case in {"paragraph", "one-marker-prose"}:
+            if case == "paragraph":
+                _line(page, 96, " ", font="tibo")
+            first = 117
+            _line(page, first, PROSE[0], x=144)
+        elif case in {"table", "wrapped-table", "detached-table", "unequal-rules", "late-table"}:
+            _line(page, first, "Table 1.1 Example Measurements", font="tibo")
+            if case == "wrapped-table":
+                first += BODY_PITCH // 2
+                _line(page, first, "for the Second Sample")
+            if case != "detached-table":
+                rule = first + (40 if case == "late-table" else 20)
+                page.draw_line((108, rule), (540, rule))
+                _line(page, rule + 18, "First group")
+                _line(page, rule + 18, "Second group", x=300)
+                edge = 400 if case == "unequal-rules" else 540
+                page.draw_line((108, rule + 27), (edge, rule + 27))
+                first = rule + 27
+        elif case == "wrapped":
+            _line(page, first, "1.2.1 A detailed study of methods for", font="tibo")
+            _line(page, first + 13, "collection and analysis", font="tibo")
+            first += 13
+        else:
+            label = {
+                "chapter": "CHAPTER 2",
+                "references": "REFERENCES",
+                "caption": "Figure 1.1 An illustration.",
+                "unnumbered": "Study Design",
+            }.get(case, "1.2 Study Design")
+            _line(page, first, label, x=280, font="tiro" if case == "plain" else "tibo")
+        for i, text in enumerate(PROSE):
+            _line(page, first + (i + 1) * (30 if case == "wrong-pitch" else BODY_PITCH), text)
+        return pdf.tobytes()
+
+
+@pytest.mark.parametrize("case", [
+    "section", "wrapped", "center-marker", "two-markers", "table", "wrapped-table", "paragraph",
+])
+def test_explicit_blank_before_body_block(case: str) -> None:
+    layout = load_pdf_layout(_block_opening(case))
+    (finding,) = check_pdf_body_page_top_spacing(layout)
+    assert finding.rule_id == "P016" and finding.page == 3
+    assert finding.details["issue_type"] == "blank_line_above_body_block"
+    assert finding.details["blank_baseline_pt"] == "83.0"
+    assert finding.details["body_line_pitch_pt"] == "26.0"
+    assert "Study Design" not in str(finding)
+    old = AuditFinding(rule_id="P016", page=4, severity=Severity.WARNING, message="Other gap")
+    report = audit_findings_to_json_dict([finding, old], {"audit_type": "pdf"})
+    assert [row["page"] for row in report["findings"]] == [4, 3]
+    assert report["findings"][1]["student_visible_problem"]
+
+
+@pytest.mark.parametrize("case", [
+    "no-peer", "missing-marker", "wrong-column", "wrong-baseline", "wrong-font",
+    "ink", "one-marker-prose", "detached-table", "chapter", "references", "caption",
+    "unnumbered", "plain", "wrong-pitch", "unequal-rules", "late-table",
+])
+def test_body_block_requires_source_and_page_evidence(case: str) -> None:
+    assert check_pdf_body_page_top_spacing(load_pdf_layout(_block_opening(case))) == []
+
+
+@pytest.mark.parametrize("case", ["rotation", "missing-page", "ambiguous", "different-size"])
+def test_body_block_requires_unambiguous_physical_reference(case: str) -> None:
+    doc = load_pdf_layout(_block_opening("section"))
+    if case == "rotation":
+        doc.pages[2].page_rotation = 90
+    elif case == "missing-page":
+        doc.pages[2].original_page_index = 5
+    elif case == "different-size":
+        doc.pages[1].width += 10
+    else:
+        peer = doc.pages[1].model_copy(deep=True)
+        for block in peer.text_blocks:
+            for line in block.lines:
+                if line.baseline_y is not None:
+                    line.baseline_y -= 2
+                for span in line.spans:
+                    if span.baseline_y is not None:
+                        span.baseline_y -= 2
+        peer.page_number = 4
+        doc.pages.append(peer)
+    assert check_pdf_body_page_top_spacing(doc) == []
