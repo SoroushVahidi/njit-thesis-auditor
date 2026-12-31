@@ -135,6 +135,7 @@
     "tests/test_p017_leading_figure_credit.py",
     "tests/test_p017_listed_panel_splits.py",
     "tests/test_p017_split_table_label.py",
+    "tests/test_p017_unlabelled_table.py",
     "tests/test_p018_bracketed_figure_standalone_folio.py",
     "tests/test_p018_figure_integer_wrap_folio.py",
     "tests/test_p018_glued_final_figure_folio.py",
