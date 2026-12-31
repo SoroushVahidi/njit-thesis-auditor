@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import pymupdf
 import pytest
 
+from njit_auditor.models import AuditFinding
+from njit_auditor.pdf_layout import load_pdf_layout
 from njit_auditor.pdf_models import (
     BBox,
     PdfDocument,
@@ -134,3 +137,54 @@ def test_description_colon_is_not_a_label_separator() -> None:
     rows[1].text = rows[1].spans[0].text = "Temperature: measurements over time."
     doc.pages[0].text_blocks[0].lines[1] = _row("1.1 " + rows[1].text + " .... 7", 130, 108, 540)
     assert not check_pdf_captions(doc)
+
+
+def _wrapped_labels(change: str = "") -> list[AuditFinding]:
+    with pymupdf.open() as pdf:
+        listing = pdf.new_page(width=612, height=792)
+        listing.insert_text((250, 90), "LIST OF FIGURES", fontname="Times-Bold")
+        head = "Observed temperatures during"
+        tail = "field measurements near the coast."
+        fragment = "winter" if change == "margin" else "summer"
+        for y in ([135, 185] if change == "duplicate" else [135]):
+            listing.insert_text((108, y), "2.1")
+            listing.insert_text((140, y), head)
+            listing.insert_text((415, y), fragment)
+            listing.insert_text((150, y + 14), tail + " " + "." * 50 + " 15")
+        listing.insert_text((108, 235), "2.2 Additional samples. .................. 15")
+        page = pdf.new_page(width=612, height=792)
+        page.insert_text(
+            (108, 250), "Figure 2.1:", fontname="Times-Bold" if change == "bold" else "Times-Roman",
+        )
+        page.insert_text((180, 250), head + " summer")
+        page.insert_text((108, 264), tail.replace("coast", "lake") if change == "tail" else tail)
+        page.insert_text((108, 480), "Figure 2.2:", fontname="Times-Roman")
+        page.insert_text((180, 480), "Additional samples.")
+        page.insert_text((306, 755), "16" if change == "folio" else "15", fontsize=12)
+        model = load_pdf_layout(pdf.tobytes())
+    return [
+        f for f in check_pdf_captions(model) if f.details["issue_type"] == "figure_label_not_bold"
+    ]
+
+
+def test_wrapped_list_fragment_restores_only_the_missing_label() -> None:
+    from njit_auditor.report_outputs import audit_findings_to_json_dict
+    from njit_auditor.report_view import build_report_view
+    from njit_auditor.web_app import _highlight_boxes_by_page
+
+    findings = _wrapped_labels()
+    assert len(findings) == 2
+    report = audit_findings_to_json_dict(findings, {"audit_type": "pdf"})
+    cards = build_report_view(report).findings
+    assert len(cards) == 2
+    for card, item, y in zip(cards, report["findings"], (250, 480), strict=True):
+        assert card.page == 2 and card.has_highlight
+        assert "bold" in card.suggested_fix and "colon" in card.suggested_fix
+        (box,) = _highlight_boxes_by_page([item])[2]
+        assert box[0] == 108 and box[2] < 180 and box[1] < y < box[3]
+
+
+@pytest.mark.parametrize("change", ["bold", "margin", "tail", "folio", "duplicate"])
+def test_incomplete_wrapped_evidence_preserves_only_the_other_label(change: str) -> None:
+    (other,) = _wrapped_labels(change)
+    assert float(other.details["bbox"].split(",")[1]) > 450

@@ -13,7 +13,7 @@ from njit_auditor.rules.pdf_headings import normalize_heading_text
 from njit_auditor.rules.pdf_page_numbers import PAGE_NUM_RE
 
 if TYPE_CHECKING:
-    from njit_auditor.rules.pdf_toc_alignment import TocPageContext
+    from njit_auditor.rules.pdf_toc_alignment import TocEntryLine, TocPageContext
 
 TOC_LIKE_HEADINGS = {
     "TABLE OF CONTENTS",
@@ -598,22 +598,64 @@ def _figure_description_sizes(
     ]
 
 
+def _wrapped_figure_matches(
+    context: TocPageContext, entry: TocEntryLine, page: PdfPage, line: PdfTextLine,
+    number: str, body: str,
+) -> bool:
+    """Verify a missing right-hand fragment against the full printed description."""
+    from njit_auditor.rules.pdf_toc_alignment import (
+        TOC_ENTRY_MAX_LEFT_FRACTION,
+        _assemble_same_baseline_toc_rows,
+        _line_text_for_toc,
+    )
+
+    bounds = entry.line.bbox
+    physical = [
+        row for row in _collect_page_lines(context.page)
+        if bounds.y0 <= row.bbox.y0 and row.bbox.y1 <= bounds.y1
+        and bounds.x0 <= row.bbox.x0 and row.bbox.x1 <= bounds.x1
+    ]
+    if not any(
+        row.bbox.x0 >= context.page.width * TOC_ENTRY_MAX_LEFT_FRACTION
+        and any(c.isalpha() for c in row.text) for row in physical
+    ):
+        return False
+    rows = _assemble_same_baseline_toc_rows(physical)
+    printed = "".join(" ".join(_line_text_for_toc(row) for row in rows).split())
+    following = [row for row in _reading_order_page_lines(page) if row.bbox.y0 > line.bbox.y0]
+    _, description, _ = _group_caption_text(
+        [line, *following], 0, body, table_title=False, recovered=True,
+    )
+    prefix = number + "".join(description.split())
+    return (
+        printed.startswith(prefix)
+        and printed[len(prefix):].lstrip(".") == entry.page_number_token
+    )
+
+
 def _figure_label_weight(
     document: PdfDocument, contexts: list[TocPageContext],
 ) -> list[AuditFinding]:
     """Confirm colon-delimited figure labels against the List of Figures."""
+    from njit_auditor.rules.pdf_page_numbers import (
+        detect_page_number_candidates,
+        is_plausible_page_number_candidate,
+    )
     from njit_auditor.rules.pdf_toc_alignment import extract_toc_logical_entry_lines
 
-    listed = {
-        match[1]: "".join(match[2].split())
-        for context in contexts if context.page_type == "list_of_figures"
-        for entry in extract_toc_logical_entry_lines(context)
-        if (match := re.match(r"^(?:Figure\s+)?(\d+(?:\.\d+)*)\s+(.+)", entry.cleaned_text))
-    }
+    listed: dict[str, list[tuple[str, TocPageContext, TocEntryLine]]] = {}
+    for context in contexts:
+        if context.page_type != "list_of_figures":
+            continue
+        for entry in extract_toc_logical_entry_lines(context):
+            match = re.match(r"^(?:Figure\s+)?(\d+(?:\.\d+)*)\s+(.+)", entry.cleaned_text)
+            if match:
+                listed.setdefault(match[1], []).append(("".join(match[2].split()), context, entry))
     if not listed:
         return []
     front = {context.page.page_number for context in contexts}
     findings = []
+    folios: dict[int, list[str]] | None = None
     for page in document.pages:
         if page.page_number in front or _page_context(page) != "body":
             continue
@@ -635,8 +677,25 @@ def _figure_label_weight(
                 if len(adjacent) != 1:
                     continue
                 body = adjacent[0].text_with_separators or adjacent[0].text
-            if not body.strip() or not listed[match[2]].startswith("".join(body.split())):
+            if not body.strip():
                 continue
+            candidates = listed[match[2]]
+            title, context, entry = candidates[-1]
+            if not title.startswith("".join(body.split())):
+                if len(candidates) != 1 or not entry.is_wrapped or not entry.page_number_token:
+                    continue
+                if not _wrapped_figure_matches(context, entry, page, line, match[2], body):
+                    continue
+                if folios is None:
+                    folios = {}
+                    for token in detect_page_number_candidates(document):
+                        if (
+                            token.number_style == "arabic"
+                            and is_plausible_page_number_candidate(token)
+                        ):
+                            folios.setdefault(token.page_number, []).append(token.text.strip())
+                if folios.get(page.page_number) != [entry.page_number_token]:
+                    continue
             findings.append(AuditFinding(
                 rule_id="P017", page=page.page_number, severity=Severity.WARNING,
                 message="The figure label appears in regular type with a colon after the number.",
