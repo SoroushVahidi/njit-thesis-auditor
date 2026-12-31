@@ -185,7 +185,14 @@ def get_no_highlight_reason(
 # Per-issue-type explanation templates
 # ---------------------------------------------------------------------------
 
+_REPEATED_PUBLICATION_DATE = (
+    "The date in parentheses repeats the publication year. Keep the full date, "
+    "including any month and day, once after the authors. Preserve any separate access date."
+)
+
 _EXPLANATION_TEMPLATES: dict[tuple[str, str], str] = {
+    ("P045", "biosketch_publication_date_repeated"): _REPEATED_PUBLICATION_DATE,
+    ("P064", "references_publication_date_repeated"): _REPEATED_PUBLICATION_DATE,
     # --- P011 margins ---
     ("P011", "margin_boundary_violation"): (
         "Problem: Text on this page is not contained entirely within the required "

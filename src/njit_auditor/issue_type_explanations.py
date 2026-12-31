@@ -884,9 +884,9 @@ _RULE_ISSUE_EXPLANATIONS: dict[tuple[str, str], str] = {
         "to each subsequent Abstract paragraph."
     ),
     ("P045", "biosketch_publication_date_repeated"): (
-        "A Biographical Sketch entry gives the same publication year after the "
-        "authors and in the venue details. Keep the full date after the authors and "
-        "remove the repeated date from the venue details."
+        "In this Biographical Sketch entry, the publication year after the authors "
+        "appears again in parentheses. Keep the full publication date once and "
+        "retain any separate access date."
     ),
     ("P053", "lot_entry_has_terminal_period"): (
         "This means a List of Tables entry ends with a final period. Remove the "
@@ -991,9 +991,9 @@ _RULE_ISSUE_EXPLANATIONS: dict[tuple[str, str], str] = {
         "was detected."
     ),
     ("P064", "references_publication_date_repeated"): (
-        "The same publication year appears after the authors and in the venue "
-        "details of an ACM-style reference. Keep the full date after the authors and "
-        "remove the repeated date from the venue details."
+        "In this ACM-style reference, the publication year after the authors "
+        "appears again in parentheses. Keep the full publication date once and "
+        "retain any separate access date."
     ),
     ("P064", "references_justification_differs_from_body"): (
         "The References paragraphs appear left-aligned while the body paragraphs "
