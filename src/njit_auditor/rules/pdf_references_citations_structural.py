@@ -286,10 +286,6 @@ def _join_row(lines: list[PdfTextLine]) -> PdfTextLine | None:
     return first.model_copy(
         update={
             "text": " ".join(line.text for line in ordered),
-            "text_with_separators": (
-                " ".join(line.text_with_separators or line.text for line in ordered)
-                if any(line.text_with_separators for line in ordered) else None
-            ),
             "spans": [span for line in ordered for span in line.spans],
             "bbox": BBox(
                 x0=first.bbox.x0,
@@ -1108,13 +1104,6 @@ def _check_reference_dates_and_alignment(
     for page in section:
         rows = [] if page.is_visually_landscape else _reference_rows(page, heading_page)
         entries, _ = _anchored_entries(rows)
-        # Justification can put the spaces between label, author and date
-        # in standalone spans. Keep the original rows for layout checks.
-        rows = [
-            row.model_copy(update={"text": row.text_with_separators})
-            if row.text_with_separators else row
-            for row in rows
-        ]
         starts = [i for i, row in enumerate(rows) if _NUMBERED_ENTRY_RE.match(row.text)]
         if starts:
             # In a bracketed list an indented "2020. ..." is a continuation,
@@ -1147,9 +1136,7 @@ def _check_reference_dates_and_alignment(
                 findings.append(alignment)
 
     for index, located in enumerate(dated_entries):
-        duplicate = repeated_publication_date([
-            row.text_with_separators or row.text for _, row in located
-        ])
+        duplicate = repeated_publication_date([row.text for _, row in located])
         if duplicate is None:
             continue
         marker = _NUMBERED_ENTRY_RE.match(located[0][1].text)

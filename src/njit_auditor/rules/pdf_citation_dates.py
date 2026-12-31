@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import calendar
 import re
 from collections.abc import Iterator
 from dataclasses import dataclass
@@ -40,50 +39,6 @@ _PUBLISHER_LOCATION = re.compile(
     r"[^.,;:]*,(?:\s+[^.,;:]+,)+\s*$", re.I,
 )
 _JOURNAL_NAME = re.compile(r"\.\s+(?:journal|transactions) (?:of|on) [^.,;:()]+\s+$", re.I)
-_DAY_DATE = re.compile(
-    rf"(?P<date>\((?P<month>{_MONTH}) (?P<day>\d{{1,2}}), (?P<year>19\d{{2}}|20\d{{2}})\))",
-    re.I,
-)
-_MONTH_PREFIXES = "jan feb mar apr may jun jul aug sep oct nov dec".split()
-_DAY_EVENT = re.compile(
-    r"\b(?:conference|symposium|workshop|proceedings|meeting|congress|presented|"
-    r"submitted|modified|downloaded|visited|viewed|accepted)\b", re.I,
-)
-_PERIODICAL_NUMBER = re.compile(
-    r"\b(?:\d{1,4}, \d{1,4}|article [a-z]{0,8}\d{1,12}(?:\.\d+)?) $", re.I,
-)
-_RETRIEVAL = re.compile(rf"^Retrieved {_MONTH} \d{{1,2}}, (?:19|20)\d{{2}} from ", re.I)
-_TITLE_BOUNDARY = re.compile(r"\w{2,}[”’\"]?[.!?][”’\"]?\s+[^\W\d_]")
-
-
-def _publication_day(match: re.Match[str], before: str, after: str) -> bool:
-    """Require a numbered periodical or a separate publication field with source evidence."""
-    month = _MONTH_PREFIXES.index(match["month"][:3].casefold()) + 1
-    if not 1 <= int(match["day"]) <= calendar.monthrange(int(match["year"]), month)[1]:
-        return False
-    if any(pattern.search(before) for pattern in (_IDENTIFIER, _DISTINCT_DATE_CONTEXT, _DAY_EVENT)):
-        return False
-    has_source = _TITLE_BOUNDARY.search(before) is not None
-    if _PERIODICAL_NUMBER.search(before):
-        return has_source and bool(re.match(r", \d+[–—-]\d+\b|\. (?:doi:|https?://)", after, re.I))
-    if not before.rstrip().endswith("."):
-        return False
-    if after == ".":
-        return has_source and bool(re.search(r"\bpreprint, version \d+\. $", before, re.I))
-    if not after.startswith(". "):
-        return False
-    # A bare date and URL after the title could be an access date. Require a
-    # separate source field or an independently labelled retrieval date.
-    source, retrievals = _RETRIEVAL.subn("", after[2:])
-    if not has_source and not retrievals:
-        return False
-    if re.fullmatch(r"arXiv: \d{4}\.\d{4,5}(?:v\d+)?\.?", source, re.I):
-        return True
-    # A justified PDF can separate URL punctuation, wrap a path segment
-    # or split a numeric DOI suffix. Only rejoin inside the source field.
-    source = re.sub(r" ?([:/-]) ?", r"\1", source.replace(" . ", "."))
-    source = re.sub(r"(?<=\.) (?=\d)| (?=\w+/)", "", source)
-    return _IDENTIFIER.fullmatch(source) is not None
 
 
 def _venue_dates(tail: str, original: str) -> Iterator[re.Match[str]]:
@@ -108,25 +63,12 @@ def _venue_dates(tail: str, original: str) -> Iterator[re.Match[str]]:
             yield match
 
 
-def _publication_dates(tail: str, original: str) -> Iterator[re.Match[str]]:
-    for match in _venue_dates(tail, original):
-        if _TITLE_BOUNDARY.search(tail[:match.start()]):
-            yield match
-    # Online works may have a full date after the title without a journal name.
-    for match in _DAY_DATE.finditer(tail):
-        if _publication_day(match, original[:match.start()], original[match.end():]):
-            yield match
-
-
 @dataclass(frozen=True)
 class RepeatedDate:
     date: str
     fragments: tuple[tuple[int, str], ...]
 
     def correction(self) -> str:
-        if "," in self.date:
-            return (f"Keep {self.date} once after the authors. "
-                    "Remove the duplicate. Keep any access date.")
         if " " in self.date:
             month, year = self.date.rsplit(" ", 1)
             return (f"Add {month} before {year} after the authors. "
@@ -165,11 +107,12 @@ def repeated_publication_date(rows: list[str]) -> RepeatedDate | None:
     # names a different date event requires human interpretation.
     original = joined[first.end():]
     tail = _IDENTIFIER.sub(lambda match: " " * len(match[0]), original)
-    for match in _publication_dates(tail, original):
+    for match in _venue_dates(tail, original):
         year = match["year"]
         earlier = tail[:match.start()]
         if (
             year != first[1]
+            or not re.search(r"\w{2,}[”’\"]?[.!?][”’\"]?\s+[^\W\d_]", earlier)
             or len(_NAME_WORD.findall(earlier)) < 5
             or _DISTINCT_DATE_CONTEXT.search(re.split(r"[.;]\s+", earlier)[-1])
         ):
