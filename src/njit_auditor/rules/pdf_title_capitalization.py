@@ -177,6 +177,7 @@ _WORD_RE = re.compile(
 # module's documented scope (Level 3+ is not checked by P020).
 _LEVEL3PLUS_NUMBER_ONLY_RE = re.compile(r"^(?:\d+|[A-Z])(?:\.\d+){2,4}$")
 _LEVEL2_NUMBER_ONLY_RE = re.compile(r"^(?:\d+|[A-Z])\.\d+$")
+_APPENDIX_LEVEL2_NUMBER_RE = re.compile(r"^[A-Z]\.\d+$")
 _SAME_LINE_LEVEL2_HEADING_RE = re.compile(r"^(?:\d+|[A-Z])\.\d+\s+\S")
 
 # Same-line Level 3+ numbered heading (3–5 numeric components), after optional
@@ -872,7 +873,10 @@ def detect_pdf_title_like_lines(pdf_document: PdfDocument) -> list[TitleLikeLine
     - Lines over 150 characters.
     - Page-number-like lines.
     """
-    from njit_auditor.rules.pdf_heading_levels import _gather_wrapped_heading
+    from njit_auditor.rules.pdf_heading_levels import (
+        _gather_wrapped_heading,
+        _split_number_headings,
+    )
 
     wrapper_pages = detect_digital_commons_wrapper_pages(pdf_document)
     working_doc = without_wrapper_pages(pdf_document, wrapper_pages)
@@ -893,6 +897,9 @@ def detect_pdf_title_like_lines(pdf_document: PdfDocument) -> list[TitleLikeLine
         if _is_template_frontmatter_page(page):
             continue  # Title/Approval Page boilerplate — not subject to generic P020
         all_lines = [line for block in page.text_blocks for line in block.lines]
+        appendix_titles = _split_number_headings(
+            page, number_pattern=_APPENDIX_LEVEL2_NUMBER_RE, require_unique_title=True,
+        )
         regions = table_regions(page)
         table_bands = _table_band_ranges(
             table_caption_bboxes_by_page.get(page.page_number, []),
@@ -905,6 +912,16 @@ def detect_pdf_title_like_lines(pdf_document: PdfDocument) -> list[TitleLikeLine
         for block in page.text_blocks:
             for line_index, line in enumerate(block.lines):
                 clean = normalize_numbered_heading_text(line.text)
+                # In "A.2 The ...", the letter is a label and the article
+                # starts the title. Neither marks a wrapped continuation.
+                # Require the source words to agree with the printed gaps.
+                paired = appendix_titles.get(id(line))
+                appendix_title = False
+                if paired is not None:
+                    source = normalize_title_text(line.text_with_separators or line.text)
+                    if source == normalize_title_text(paired.text.partition(" ")[2]):
+                        clean = source
+                        appendix_title = True
                 if not clean:
                     prev_numbered_heading_level = None
                     numbered_heading_block_y1 = None
@@ -956,7 +973,11 @@ def detect_pdf_title_like_lines(pdf_document: PdfDocument) -> list[TitleLikeLine
                     prev_numbered_heading_level = None
                     numbered_heading_block_y1 = None
                     continue
-                if _starts_with_minor_word(clean):
+                if (
+                    _starts_with_minor_word(clean)
+                    and not appendix_title
+                    and not re.match(r"^[A-Z]\.\d+\s", clean)
+                ):
                     # Wrapped continuation ("and …"); if still inside a numbered
                     # heading block, keep the block open for further wraps.
                     if not (
@@ -1010,7 +1031,7 @@ def detect_pdf_title_like_lines(pdf_document: PdfDocument) -> list[TitleLikeLine
                         numbered_heading_block_y1 = None
 
                 if detection_reason is not None and (
-                    _is_same_line_level2_heading(clean)
+                    appendix_title or _is_same_line_level2_heading(clean)
                     or prev_numbered_heading_level == 2
                 ):
                     if prev_numbered_heading_level == 2 and " " not in clean:
