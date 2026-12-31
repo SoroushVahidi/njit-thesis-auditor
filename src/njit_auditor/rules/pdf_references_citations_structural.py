@@ -813,6 +813,27 @@ def _reference_rows(page: PdfPage, heading_page: int) -> list[PdfTextLine]:
     return [row for row in merged if row is not None]
 
 
+def _right_aligned_labels(labels: list[PdfTextLine]) -> bool:
+    """Verify both columns when a detached reference label gains a digit."""
+    if any(len(row.spans) < 2 for row in labels):
+        return False
+    tokens = [row.spans[0].text.strip() for row in labels]
+    if len({len(token) for token in tokens}) < 2:
+        return False
+    if not (
+        all(re.fullmatch(r"\[\d+\]", token) for token in tokens)
+        or all(re.fullmatch(r"\(\d+\)", token) for token in tokens)
+    ):
+        return False
+    ends = [row.spans[0].bbox.x1 for row in labels]
+    starts = [row.spans[1].bbox.x0 for row in labels]
+    return (
+        max(ends) < min(starts)
+        and max(ends) - min(ends) <= 2
+        and max(starts) - min(starts) <= 2
+    )
+
+
 def _anchored_entries(rows: list[PdfTextLine]) -> tuple[list[list[PdfTextLine]], str]:
     """Recognize sequential labels or repeated hanging indents, never by gap.
 
@@ -827,13 +848,19 @@ def _anchored_entries(rows: list[PdfTextLine]) -> tuple[list[list[PdfTextLine]],
     starts: list[int]
     if markers:
         label_x = min(rows[i].bbox.x0 for i, _ in markers)
-        # A year or numeric identifier on an indented wrapped line is not a
-        # new entry. Only the leftmost label column may establish boundaries.
-        if any(2 < rows[i].bbox.x0 - label_x < _HANGING_INDENT_THRESHOLD_PT for i, _ in markers):
-            return [], ""
-        markers = [(i, match) for i, match in markers if rows[i].bbox.x0 <= label_x + 2]
+        # An indented year or numeric identifier cannot open a new entry.
+        # Within the label column verify either aligned left edges or a
+        # right-aligned sequence such as [99], [100] with aligned prose.
+        markers = [
+            (i, match) for i, match in markers
+            if rows[i].bbox.x0 - label_x < _HANGING_INDENT_THRESHOLD_PT
+        ]
         if len(markers) < _MIN_ENTRIES_FOR_SPACING_CHECK:
             return [], ""
+        label_rows = [rows[i] for i, _ in markers]
+        if any(row.bbox.x0 > label_x + 2 for row in label_rows):
+            if not _right_aligned_labels(label_rows):
+                return [], ""
         numbers = [int(next(value for value in match.groups() if value)) for _, match in markers]
         if any(b != a + 1 for a, b in zip(numbers, numbers[1:])):
             # A wrapped year or page range can end just before a DOI on
@@ -854,9 +881,6 @@ def _anchored_entries(rows: list[PdfTextLine]) -> tuple[list[list[PdfTextLine]],
                 return [], ""
             markers = labels
         starts = [i for i, _ in markers]
-        xs = [rows[i].bbox.x0 for i in starts]
-        if max(xs) - min(xs) > 2:
-            return [], ""
         mode = "sequential_numeric_labels"
     else:
         # Citation text is deliberately not parsed as author/year syntax.
