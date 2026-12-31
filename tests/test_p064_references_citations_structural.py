@@ -1300,3 +1300,36 @@ def test_os009_compliance_explanations_are_issue_specific(tmp_path: Path) -> Non
     markdown = md_path.read_text(encoding="utf-8").lower()
     assert "single spacing" in markdown or "references" in markdown
     assert json_path.exists()
+
+
+@pytest.mark.parametrize(
+    ("style", "tail", "gap", "expected"),
+    [
+        ("parenthesized", "2022. doi: 10.1234/example", 14, True),
+        ("bracketed", "73. DOI:10.1234/example", 14, True),
+        ("parenthesized", "2022. doi: 10.1234/example", 28, False),
+        ("dotted", "2022. doi: 10.1234/example", 14, False),
+        ("noise", "2022. doi: 10.1234/example", 14, False),
+        ("parenthesized", "73. A different numbered item", 14, False),
+        ("parenthesized", "73. doi: incomplete", 14, False),
+    ],
+)
+def test_flush_left_numeric_doi_tail_preserves_reference_boundaries(
+    tmp_path: Path, style: str, tail: str, gap: float, expected: bool,
+) -> None:
+    path = _os009_pdf(tmp_path / "tails.pdf", style=style, gap=gap, hanging=False)
+    model = load_pdf_layout(str(path))
+    wrap = next(
+        line for block in model.pages[6].text_blocks for line in block.lines
+        if "wrapped continuation" in line.text
+    )
+    wrap.text = tail
+    wrap.spans[0].text = tail
+    findings = check_pdf_references_citations_structural(model)
+    tight = [
+        f for f in findings if f.details["issue_type"] == "references_inter_entry_spacing_too_tight"
+    ]
+    assert bool(tight) is expected
+    if expected:
+        assert tight[0].details["entry_candidate_count"] == "6"
+        assert tight[0].details["affected_gap_count"] == "5"

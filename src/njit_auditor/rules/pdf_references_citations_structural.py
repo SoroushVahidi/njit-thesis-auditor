@@ -773,6 +773,7 @@ def _check_spacing(
 # The reviewer specifies single-within/double-between; these evidence bands
 # deliberately report only clear single-like separators / double-like wraps.
 # They are not an NJIT point-size standard or a change to P023/R036 thresholds.
+_NUMERIC_DOI_TAIL_RE = re.compile(r"^\s*\d+\.\s+doi\s*:\s*10\.\d{4,9}/\S+", re.I)
 _NUMBERED_ENTRY_RE = re.compile(r"^\s*(?:\[(\d+)\]|\((\d+)\)|(\d+)\.)\s+\S")
 _SINGLE_PITCH_FONT_MIN = 0.9
 _SINGLE_PITCH_FONT_MAX = 1.35
@@ -831,7 +832,23 @@ def _anchored_entries(rows: list[PdfTextLine]) -> tuple[list[list[PdfTextLine]],
             return [], ""
         numbers = [int(next(value for value in match.groups() if value)) for _, match in markers]
         if any(b != a + 1 for a, b in zip(numbers, numbers[1:])):
-            return [], ""
+            # A wrapped year or page range can end just before a DOI on
+            # the same margin as the labels. Recover only an uninterrupted
+            # bracketed or parenthesized sequence. Keep the DOI row inside
+            # its entry so its pitch is measured as an internal line.
+            labels = [
+                (i, match) for i, match in markers
+                if not (match[3] and _NUMERIC_DOI_TAIL_RE.match(rows[i].text))
+            ]
+            if len(labels) == len(markers) or len(labels) < _MIN_ENTRIES_FOR_SPACING_CHECK:
+                return [], ""
+            group = 1 if labels[0][1][1] else 2
+            if any(not match[group] for _, match in labels):
+                return [], ""
+            numbers = [int(match[group]) for _, match in labels]
+            if any(b != a + 1 for a, b in zip(numbers, numbers[1:])):
+                return [], ""
+            markers = labels
         starts = [i for i, _ in markers]
         xs = [rows[i].bbox.x0 for i in starts]
         if max(xs) - min(xs) > 2:
