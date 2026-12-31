@@ -102,3 +102,35 @@ def test_separate_number_span_must_also_be_regular() -> None:
     assert finding.details["bbox"] == format_bbox_detail(row.bbox)
     row.spans[1].extracted_bold = True
     assert not check_pdf_captions(doc)
+
+
+@pytest.mark.parametrize("split", [False, True])
+def test_confirmed_colon_and_weight_share_label_card(split: bool) -> None:
+    from njit_auditor.report_outputs import audit_findings_to_json_dict
+    from njit_auditor.report_view import build_report_view
+
+    findings = check_pdf_captions(_sample(split=split))
+    view = build_report_view(audit_findings_to_json_dict(findings, {"audit_type": "pdf"}))
+    card, = view.findings
+    assert card.issue_type == "figure_label_not_bold"
+    assert "colon" in card.polished_comment.lower()
+    assert "remove the colon" in card.suggested_fix.lower()
+    assert "bold" in card.suggested_fix.lower()
+    assert "period" not in card.suggested_fix.lower()
+
+
+def test_legacy_weight_finding_does_not_assume_a_separator() -> None:
+    from njit_auditor.polished_comments import build_polished_comment
+
+    message = build_polished_comment(rule_id="P017", issue_type="figure_label_not_bold", page=4)
+    assert "colon" not in message.lower()
+    assert "regular type" in message.lower()
+
+
+def test_description_colon_is_not_a_label_separator() -> None:
+    doc = _sample(split=True)
+    rows = doc.pages[1].text_blocks[0].lines
+    rows[0].text = rows[0].spans[0].text = "Figure 1.1"
+    rows[1].text = rows[1].spans[0].text = "Temperature: measurements over time."
+    doc.pages[0].text_blocks[0].lines[1] = _row("1.1 " + rows[1].text + " .... 7", 130, 108, 540)
+    assert not check_pdf_captions(doc)

@@ -542,12 +542,16 @@ def _figure_label_weight(
                 continue
             findings.append(AuditFinding(
                 rule_id="P017", page=page.page_number, severity=Severity.WARNING,
-                message="The figure label and number appear to be in regular type.",
+                message="The figure label appears in regular type with a colon after the number.",
                 details={
                     "issue_type": "figure_label_not_bold",
                     "caption_type": "figure",
                     "bbox": format_bbox_detail(box),
-                    "suggested_fix": "Apply bold to the word Figure and its number.",
+                    "label_separator": "colon",
+                    "suggested_fix": (
+                        "Apply bold to the word Figure and its number. "
+                        "Remove the colon after the number."
+                    ),
                 },
             ))
     return findings

@@ -2265,6 +2265,16 @@ def build_polished_comment(
         body = _p013_candidate_comment(page=page, details=safe_details)
         return _finish_comment(body, rule_id=rule_id, issue_type=issue, specific=True)
 
+    if (
+        rule_id == "P017" and issue == "figure_label_not_bold"
+        and safe_details.get("label_separator") == "colon"
+    ):
+        body = (
+            f"The figure label on page {_safe_page_label(page)} appears in regular type "
+            "with a colon after the number."
+        )
+        return _finish_comment(body, rule_id=rule_id, issue_type=issue, specific=True)
+
     if rule_id == "P017" and issue == "missing_terminal_punctuation":
         continuation = caption_continuation_explanation(safe_details)
         if continuation:
