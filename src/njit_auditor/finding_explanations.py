@@ -672,6 +672,10 @@ _EXPLANATION_TEMPLATES: dict[tuple[str, str], str] = {
         "The table number and column headings repeat here, but the title is missing. "
         "Use (Continued) after the number and repeat the original table title."
     ),
+    ("P017", "table_numbered_title_review"): (
+        "The highlighted grid has column headings and data rows. Check whether it needs "
+        "a numbered title above it and a matching List of Tables entry."
+    ),
     ("P017", "continued_table_missing_numbered_label"): (
         "A numbered continuation label tells readers which earlier table the repeated header "
         "and notes belong to. Use the original table number followed by (Continued)."

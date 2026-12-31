@@ -1048,11 +1048,13 @@ def check_pdf_captions(pdf_document: PdfDocument) -> list[AuditFinding]:
 
     from njit_auditor.pdf_table_continuations import recognize_table_continuations
     from njit_auditor.rules.pdf_continued_table_titles import continued_table_title_reviews
+    from njit_auditor.rules.pdf_unlabelled_table import check_unlabelled_tables
 
     findings.extend(_figure_label_weight(pdf_document, contexts))
     findings.extend(_figure_description_sizes(pdf_document, contexts, page_captions))
     findings.extend(check_caption_sources(pdf_document, contexts, page_captions))
     findings.extend(continued_table_title_reviews(pdf_document))
+    findings.extend(check_unlabelled_tables(pdf_document, contexts, page_captions))
     tables = recognize_table_continuations(pdf_document)
     list_rows = [
         (context.page.page_number, entry)

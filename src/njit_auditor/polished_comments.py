@@ -73,6 +73,9 @@ _ISSUE_TEMPLATES: dict[tuple[str, str], str] = {
     ("P017", "continued_table_title_review"): (
         "The table title is missing and the marker does not use the (Continued) format."
     ),
+    ("P017", "table_numbered_title_review"): (
+        "The highlighted data grid appears to lack a numbered table title."
+    ),
     ("P017", "continued_table_missing_numbered_label"): (
         "The table continues on this page, but its numbered continuation label is missing."
     ),
@@ -957,6 +960,9 @@ _ISSUE_REMEDIATION_OVERRIDES: dict[tuple[str, str], str] = {
     ),
     ("P017", "continued_table_title_review"): (
         "On each continuation page, use the table number, (Continued) and the original table title."
+    ),
+    ("P017", "table_numbered_title_review"): (
+        "If this is a separate table, add a numbered title above it and update the List of Tables."
     ),
     ("P017", "continued_table_missing_numbered_label"): (
         "Above the repeated header, add the original table number followed by (Continued)."
