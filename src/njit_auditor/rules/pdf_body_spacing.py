@@ -511,7 +511,7 @@ def _bullet_opening_row(row: list[PdfTextLine]) -> PdfTextLine | None:
         return None
     label, prose = sorted(row, key=lambda line: line.bbox.x0)
     if (
-        not label.text.rstrip().endswith(":") or len(label.spans) < 2
+        len(label.spans) < 2
         or label.spans[0].text.strip() != "•" or not prose.spans
         or not label.spans[1].size or label.spans[1].size != prose.spans[0].size
         or label.baseline_y is None or label.baseline_y != prose.baseline_y
@@ -519,6 +519,18 @@ def _bullet_opening_row(row: list[PdfTextLine]) -> PdfTextLine | None:
         or BULLET_PREFIX_RE.match(prose.text)
     ):
         return None
+    if not label.text.rstrip().endswith(":"):
+        # A period can also end a sentence in a separate column. Require a
+        # bold lead followed by regular prose before joining these runs.
+        lead = [span for span in label.spans[1:] if span.text.strip()]
+        if (
+            not label.text.rstrip().endswith(".") or not lead
+            or not all(span.bold for span in lead)
+            or not any(c.isalpha() for c in label.text)
+            or not any(c.isalpha() for c in prose.text)
+            or not prose.spans[0].font or prose.spans[0].bold or prose.spans[0].extracted_bold
+        ):
+            return None
     return label.model_copy(update={
         "text": label.text + " " + prose.text,
         "bbox": label.bbox.model_copy(update={"x1": prose.bbox.x1}),

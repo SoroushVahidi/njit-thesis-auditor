@@ -97,3 +97,32 @@ def test_split_opening_row_needs_an_inline_label(variant: str) -> None:
         assert finding.details["bbox"] == "126.0,210.0,540.0,246.0"
     else:
         assert not findings
+
+
+@pytest.mark.parametrize(
+    "case", ["matched", "regular", "mixed", "bold-prose", "column", "single", "offset"],
+)
+def test_split_period_label_requires_bold_lead_and_regular_prose(case: str) -> None:
+    doc = _sample(14 if case == "single" else 24)
+    rows = doc.pages[0].text_blocks[0].lines
+    label = _row(210, "Trial", 138, bullet=True)
+    label.spans[-1].bbox.x1 = 164
+    label.spans[-1].bold = case != "regular"
+    tail = _row(210, "group" if case == "column" else "group.", 168)
+    tail.spans[0].bold = case not in {"regular", "mixed"}
+    label.text += " " + tail.text
+    label.spans.extend(tail.spans)
+    label.bbox.x1 = label.spans[-1].bbox.x1 = 204
+    prose = _row(210, "Measurements are collected from independent groups using", 215)
+    prose.spans[0].bold = case == "bold-prose"
+    if case == "offset":
+        prose.baseline_y = 220
+    rows[:1] = [label, prose]
+    findings = check_pdf_body_spacing(doc)
+    if case == "matched":
+        (finding,) = findings
+        assert finding.details["issue_type"] == "bullet_item_not_single_spaced"
+        assert finding.details["bbox"] == "126.0,210.0,540.0,246.0"
+        assert "Single-space" in finding.details["suggested_fix"]
+    else:
+        assert not findings
