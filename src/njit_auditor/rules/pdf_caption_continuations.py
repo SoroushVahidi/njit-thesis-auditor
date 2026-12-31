@@ -428,8 +428,16 @@ def _label(page: PdfPage) -> str:
     return next(iter(labels)) if len(labels) == 1 else ""
 
 
+@dataclass(frozen=True)
+class _PanelListing:
+    page_number: int
+    description: str
+    folio: str
+
+
 def _associate(
     start: CaptionLine, page: PdfPage, next_page: PdfPage,
+    *, listed_panel: _PanelListing | None = None,
 ) -> LogicalCaption | None:
     if (
         start.caption_type != "figure" or start.context != "body" or start.bbox is None
@@ -501,12 +509,104 @@ def _associate(
     incomplete = (
         initial.count("(") > initial.count(")") and ")" in lead
     ) or bool(_CONNECTOR.search(initial) and _starts_with_lowercase_word(lead))
-    if not (explicit or panel or incomplete):
+    if listed_panel is not None:
+        # The list must reproduce both page fragments, including punctuation,
+        # and point to the last printed page. A matching prefix is insufficient.
+        first_folio, last_folio = _label(page), _label(next_page)
+        if (
+            explicit or not first_folio.isdecimal() or not last_folio.isdecimal()
+            or int(last_folio) != int(first_folio) + 1 or listed_panel.folio != last_folio
+        ):
+            return None
+        initial = normalize_caption_text(
+            " ".join([start.caption_body, *(line.text for line in run[1:])])
+        )
+        full = initial + " " + " ".join(line.text for line in tail)
+        if not re.search(r"\bb\)", full) or not _terminal_punctuation(full.strip()):
+            return None
+        description = "".join(full.split())
+        if (
+            not listed_panel.description.startswith(description)
+            or listed_panel.description[len(description):].strip(".…")
+        ):
+            return None
+        start = CaptionLine(
+            page.page_number, normalize_caption_text(" ".join(line.text for line in run)),
+            "figure", initial, "body", first.bbox,
+        )
+    elif not (explicit or panel or incomplete):
         return None
     return LogicalCaption(start, (
         CaptionFragment(page.page_number, run, _label(page)),
         CaptionFragment(next_page.page_number, tail, _label(next_page)),
     ))
+
+
+def _panel_listings(document: PdfDocument) -> dict[str, list[_PanelListing]]:
+    """Index lettered panels by figure number, retaining ambiguous listings."""
+    from njit_auditor.rules.pdf_toc_alignment import collect_toc_visual_rows, detect_toc_like_pages
+
+    # A technical abbreviation at a wrap can look like a Roman folio.
+    # Compare visual rows through a separately printed numeric folio instead.
+    listings: dict[str, list[_PanelListing]] = {}
+    for context in detect_toc_like_pages(document):
+        if context.page_type != "list_of_figures":
+            continue
+        number = ""
+        parts: list[str] = []
+        for row in collect_toc_visual_rows(context):
+            text = "".join(row.text.split())
+            match = re.match(r"^(\d+(?:\.\d+)+)a\)", text)
+            if match:
+                number = match[1]
+                parts = [text.removeprefix(number)]
+            elif number:
+                parts.append(text)
+            else:
+                continue
+            folio = row.spans[-1].text.strip() if row.spans else ""
+            if folio.isdecimal() and text.endswith(folio):
+                listings.setdefault(number, []).append(_PanelListing(
+                    context.page.page_number, "".join(parts).removesuffix(folio), folio,
+                ))
+                number = ""
+    return listings
+
+
+def listed_panel_splits(
+    document: PdfDocument, captions: list[CaptionLine],
+) -> list[LogicalCaption]:
+    """Recover only P017 split notices for styled labels followed by a) and b)."""
+    listings = _panel_listings(document)
+    if not listings:
+        return []
+
+    pages = {p.page_number: p for p in document.pages}
+    known = {(c.page_number, str(c.bbox)) for c in captions}
+    recovered = []
+    for page in document.pages:
+        following = pages.get(page.page_number + 1)
+        if not following or not page.graphic_blocks or _page_context(page) != "body":
+            continue
+        for line in _lines(page):
+            if len(line.spans) < 2 or not line.spans[0].bold or line.spans[1].bold:
+                continue
+            label = re.fullmatch(r"Figure\s+(\d+(?:\.\d+)+)", line.spans[0].text.strip())
+            if not label or (page.page_number, str(line.bbox)) in known:
+                continue
+            entries = listings.get(label[1], [])
+            if len(entries) != 1 or entries[0].page_number >= page.page_number:
+                continue
+            body = line.text.strip().removeprefix(label[0]).lstrip()
+            if not re.match(r"^\.\s*a\)", body):
+                continue
+            start = CaptionLine(
+                page.page_number, line.text, "figure", body[1:].strip(), "body", line.bbox,
+            )
+            split = _associate(start, page, following, listed_panel=entries[0])
+            if split:
+                recovered.append(split)
+    return recovered
 
 
 def _table_top_below(page: PdfPage, label: PdfTextLine) -> BBox | None:

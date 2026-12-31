@@ -826,6 +826,7 @@ def check_pdf_captions(pdf_document: PdfDocument) -> list[AuditFinding]:
     from njit_auditor.rules.pdf_caption_continuations import (
         LogicalCaption,
         detect_logical_caption_lines,
+        listed_panel_splits,
         locate_page_caption_end,
     )
     from njit_auditor.rules.pdf_caption_sources import check_caption_sources
@@ -834,6 +835,19 @@ def check_pdf_captions(pdf_document: PdfDocument) -> list[AuditFinding]:
         detect_toc_like_pages,
         extract_toc_logical_entry_lines,
     )
+
+    def split_notice(caption: LogicalCaption) -> AuditFinding:
+        start, end = caption.fragments
+        split = _caption_finding(
+            caption, "figure_description_spans_pages", "medium",
+            f"The figure description continues from page {start.page_number} "
+            f"to page {end.page_number}.",
+        )
+        split.details["suggested_fix"] = (
+            f"Review pages {start.page_number} and {end.page_number}. "
+            "Keep the figure with its complete description where possible."
+        )
+        return split
 
     contexts = detect_toc_like_pages(pdf_document)
     pages = {page.page_number: page for page in pdf_document.pages}
@@ -863,17 +877,7 @@ def check_pdf_captions(pdf_document: PdfDocument) -> list[AuditFinding]:
             r"^(?:figure|fig\.)\s+[\d.]+\s*\(continued\)",
             caption.fragments[1].lines[0].text.strip(), re.I,
         ):
-            start_fragment, end_fragment = caption.fragments
-            split = _caption_finding(
-                caption, "figure_description_spans_pages", "medium",
-                f"The figure description continues from page {start_fragment.page_number} "
-                f"to page {end_fragment.page_number}.",
-            )
-            split.details["suggested_fix"] = (
-                f"Review pages {start_fragment.page_number} and {end_fragment.page_number}. "
-                "Keep the figure with its complete description where possible."
-            )
-            findings.append(split)
+            findings.append(split_notice(caption))
 
         issue_type: str | None = None
         confidence = "medium"
@@ -1027,6 +1031,8 @@ def check_pdf_captions(pdf_document: PdfDocument) -> list[AuditFinding]:
             if boxes:
                 finding.details.update(bbox=boxes[0], highlight_bboxes=" | ".join(boxes))
         findings.append(finding)
+
+    findings.extend(split_notice(panel) for panel in listed_panel_splits(pdf_document, captions))
 
     from njit_auditor.pdf_table_continuations import recognize_table_continuations
 
