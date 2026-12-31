@@ -482,3 +482,60 @@ def test_longer_second_chapter_line_requires_full_entry_and_printed_folio() -> N
     assert finding.details["bbox"] == "130.0,110.0,518.0,146.0"
     doc.pages[1].text_blocks.pop()
     assert not check_pdf_body_heading_spacing(doc)
+
+
+def _sparse_heading(
+    *, variable_font: str = "", listed: bool = True, pitch: float = 24,
+    local_pitch: float = 24, next_pitch: float = 24, next_font: str = "TestRegular",
+) -> PdfDocument:
+    doc = _document(heading_number="2.3", pitch=pitch, second_x=295, second_right=394)
+    page = doc.pages[0]
+    title = page.text_blocks[1].lines[1]
+    if variable_font:
+        title.text = "x " + title.text
+        title.spans.insert(0, _line("x", 149, 155, 110, font=variable_font, bold=False).spans[0])
+    page.text_blocks[-1] = _block(*[
+        _baseline_line("Synthetic body text with a measured baseline.", 108, 540,
+                       120 + pitch + 24 + i * local_pitch)
+        for i in range(2)
+    ])
+    for block in page.text_blocks[1:3]:
+        for line in block.lines:
+            line.baseline_y = line.bbox.y0 + 10
+    _with_contents(doc, "2.3 " + title.text, "final words" if listed else "different words")
+    doc.pages.append(PdfPage(page_number=3, width=612, height=792, text_blocks=[_block(*[
+        _baseline_line("Synthetic ordinary body prose continues here.", 108, 540,
+                       180 + i * next_pitch, font=next_font)
+        for i in range(6)
+    ])]))
+    return doc
+
+
+@pytest.mark.parametrize("variable_font", ["", "CMMI12"])
+def test_listed_wrap_with_local_prose_pair_and_matching_next_page(variable_font: str) -> None:
+    (finding,) = check_pdf_body_heading_spacing(_sparse_heading(variable_font=variable_font))
+    assert finding.page == 2
+    assert finding.details["heading_pitch_pt"] == finding.details["body_pitch_pt"] == "24.0"
+
+
+@pytest.mark.parametrize("doc", [
+    _sparse_heading(listed=False),
+    _sparse_heading(variable_font="TestRegular"),
+    _sparse_heading(pitch=14),
+    _sparse_heading(local_pitch=14),
+    _sparse_heading(next_pitch=14),
+    _sparse_heading(next_font="DifferentRegular"),
+    _sparse_heading(local_pitch=25.51),
+])
+def test_sparse_page_needs_local_and_adjacent_pitch_and_style(doc: PdfDocument) -> None:
+    assert not check_pdf_body_heading_spacing(doc)
+
+
+def test_sparse_page_requires_immediate_prose_and_full_adjacent_calibration() -> None:
+    doc = _sparse_heading(local_pitch=25.5)
+    assert len(check_pdf_body_heading_spacing(doc)) == 1
+    doc.pages[-1].text_blocks[0].lines[4:] = []
+    assert not check_pdf_body_heading_spacing(doc)
+    doc = _sparse_heading()
+    doc.pages[1].text_blocks[3].lines[0].text = "Figure 2.1 Synthetic caption that is long enough"
+    assert not check_pdf_body_heading_spacing(doc)

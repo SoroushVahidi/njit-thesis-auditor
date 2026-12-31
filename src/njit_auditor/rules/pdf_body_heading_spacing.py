@@ -27,6 +27,7 @@ from njit_auditor.rules.pdf_body_spacing import (
     CAPTION_PREFIX_RE,
     _is_body_text_line,
 )
+from njit_auditor.rules.pdf_font_compliance import classify_font
 from njit_auditor.rules.pdf_heading_levels import _is_qualified_heading
 from njit_auditor.rules.pdf_headings import find_body_start_page
 from njit_auditor.rules.pdf_references_citations_structural import references_section_page_numbers
@@ -254,6 +255,92 @@ def _contents_titles(pdf_doc: PdfDocument, body_start: int) -> dict[str, set[str
     return titles
 
 
+def _listed_math_title(row: _Row) -> PdfTextLine | None:
+    """A single variable in a math font does not set the title's weight."""
+    if len(row.lines) != 2 or not _LEVEL_TWO_NUMBER.fullmatch(row.lines[0].text.strip()):
+        return None
+    number, title = row.lines
+    variables = [span for span in title.spans if classify_font(span.font) == "math"]
+    if len(variables) != 1 or len(variables[0].text.strip()) != 1:
+        return None
+    styled = title.model_copy(update={
+        "spans": [span for span in title.spans if span is not variables[0]],
+    })
+    return _title_line(_Row((number, styled), row.bbox))
+
+
+@dataclass(frozen=True)
+class _ProseLine:
+    left: float
+    baseline: float
+    font: str
+    size: float
+
+
+def _regular_line_sample(line: PdfTextLine) -> _ProseLine | None:
+    if (
+        line.baseline_y is None or not line.bbox.y0 < line.baseline_y <= line.bbox.y1
+        or line.line_dir not in (None, (1.0, 0.0))
+    ):
+        return None
+    # Use the opening prose span. Inline emphasis or a mathematical
+    # subscript later in the row does not set its baseline rhythm.
+    span = next((item for item in line.spans if item.text.strip()), None)
+    if span is None or span.bold or span.italic or not span.font or not span.size:
+        return None
+    return _ProseLine(line.bbox.x0, line.baseline_y, span.font, span.size)
+
+
+def _prose_sample(row: _Row, page: PdfPage) -> _ProseLine | None:
+    if len(row.lines) != 1 or not _is_body_text_line(row.lines[0], page.height):
+        return None
+    return _regular_line_sample(row.lines[0])
+
+
+def _listed_prose_metrics(
+    following: list[_Row], next_page: PdfPage,
+) -> tuple[float, float, float] | None:
+    """Verify a local prose pair against like-font body lines on the next page."""
+    if len(following) != 2 or next_page.page_rotation or next_page.is_visually_landscape:
+        return None
+    pair: list[_ProseLine] = []
+    for row in following:
+        if (
+            len(row.lines) != 1 or len(row.text) < 30
+            or CAPTION_PREFIX_RE.match(row.text) or BULLET_PREFIX_RE.match(row.text)
+        ):
+            return None
+        sample = _regular_line_sample(row.lines[0])
+        if sample is None:
+            return None
+        pair.append(sample)
+    first, second = pair
+
+    def matches(sample: _ProseLine) -> bool:
+        return (
+            abs(sample.left - first.left) <= _ROW_ALIGNMENT_PT
+            and (sample.font, sample.size) == (first.font, first.size)
+        )
+
+    if not matches(second):
+        return None
+    metrics = _pitch_metrics([
+        (sample.baseline, row.bbox.x1, (sample.font, sample.size))
+        for row in _rows(next_page)
+        if len(row.text) >= 30 and (sample := _prose_sample(row, next_page)) is not None
+        and matches(sample)
+    ])
+    if metrics is None:
+        return None
+    local_pitch = second.baseline - first.baseline
+    if (
+        abs(local_pitch - metrics[0]) > _ROW_ALIGNMENT_PT
+        or abs(following[0].bbox.x1 - metrics[2]) > _ROW_ALIGNMENT_PT
+    ):
+        return None
+    return local_pitch, first.size, metrics[2]
+
+
 def _continuation_matches(
     anchor: _Row, title: PdfTextLine, next_row: _Row, *, centered: bool = False,
     listed: bool = False,
@@ -298,32 +385,6 @@ def _level_three_title(row: _Row) -> tuple[str, PdfTextLine] | None:
     if match is None or not _is_qualified_heading(match[2]):
         return None
     return match[1], title
-
-
-@dataclass(frozen=True)
-class _ProseLine:
-    left: float
-    baseline: float
-    font: str
-    size: float
-
-
-def _prose_sample(row: _Row, page: PdfPage) -> _ProseLine | None:
-    if len(row.lines) != 1:
-        return None
-    line = row.lines[0]
-    if (
-        line.baseline_y is None or not line.bbox.y0 < line.baseline_y <= line.bbox.y1
-        or line.line_dir not in (None, (1.0, 0.0))
-        or not _is_body_text_line(line, page.height)
-    ):
-        return None
-    # Use the opening prose span. Inline emphasis or a mathematical
-    # subscript later in the row does not set its baseline rhythm.
-    span = next((item for item in line.spans if item.text.strip()), None)
-    if span is None or span.bold or span.italic or not span.font or not span.size:
-        return None
-    return _ProseLine(line.bbox.x0, line.baseline_y, span.font, span.size)
 
 
 def _anchored_as_caption_or_list(
@@ -469,21 +530,24 @@ def check_pdf_body_heading_spacing(pdf_doc: PdfDocument) -> list[AuditFinding]:
     reference_pages = references_section_page_numbers(pdf_doc)
     contents = _contents_titles(pdf_doc, body_start)
     findings: list[AuditFinding] = []
-    for page in pdf_doc.pages:
+    for page_index, page in enumerate(pdf_doc.pages):
         if page.page_number < body_start or page.page_number in reference_pages:
             continue
         rows = _rows(page)
         if any(row.text.upper() in _EXCLUDED_PAGE_HEADINGS for row in rows):
             continue
         findings.extend(_check_level_three_preceding_spacing(pdf_doc.pdf_source, page, rows))
-        metrics = _body_metrics(page, rows)
-        if metrics is None:
-            continue
-        prose_pitch, prose_size, prose_right = metrics
+        page_metrics = _body_metrics(page, rows)
         folio = str(page.page_number - body_start + 1)
-        entries = contents.get(folio) if folio in (rows[0].text, rows[-1].text) else None
+        entries = contents.get(folio) if rows and folio in (rows[0].text, rows[-1].text) else None
+        if page_metrics is None and not entries:
+            continue
         for index, (anchor, following) in enumerate(zip(rows, rows[1:])):
             title = _title_line(anchor) or _justified_title(anchor)
+            if title is None and entries and len(anchor.lines) == 2:
+                key = "".join((anchor.text + following.text).split()).casefold()
+                if key in entries:
+                    title = _listed_math_title(anchor)
             prefix = ""
             # In a centered level-two heading the number occupies its own
             # column. Only the text column sets the center of the wrap.
@@ -513,6 +577,20 @@ def check_pdf_body_heading_spacing(pdf_doc: PdfDocument) -> list[AuditFinding]:
                 anchor, title, following, centered=centered, listed=listed,
             ):
                 continue
+            metrics = page_metrics
+            if metrics is None:
+                if not listed or page_index + 1 >= len(pdf_doc.pages):
+                    continue
+                neighbor = pdf_doc.pages[page_index + 1]
+                if (
+                    neighbor.page_number != page.page_number + 1
+                    or neighbor.page_number in reference_pages
+                ):
+                    continue
+                metrics = _listed_prose_metrics(rows[index + 2:index + 4], neighbor)
+                if metrics is None:
+                    continue
+            prose_pitch, prose_size, prose_right = metrics
             font = _font(title)
             if font is None:
                 continue
