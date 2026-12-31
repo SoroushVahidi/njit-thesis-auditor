@@ -604,7 +604,11 @@ _FIRST_WORD_RE = re.compile(r"[A-Za-z][A-Za-z']*")
 
 
 def _paragraph_starts_like_continuation(paragraph: list[PdfTextLine]) -> bool:
-    first_line = " ".join(paragraph[0].text.strip().split())
+    # Whitespace-only spans can separate a lowercase connector from a
+    # capitalized variable. Inspect the actual first word before applying
+    # the mixed-case scientific-term exception.
+    lead = paragraph[0]
+    first_line = " ".join((lead.text_with_separators or lead.text).split())
     # Searching anywhere in the line turns a formula-led body line such as
     # "{x_k} is ..." into a lowercase-led continuation merely because the
     # first ordinary word after the formula is lowercase. Ester rejected that
