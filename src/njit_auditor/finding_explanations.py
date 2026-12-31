@@ -920,6 +920,12 @@ _EXPLANATION_TEMPLATES: dict[tuple[str, str], str] = {
         "internal spacing, review the entry manually with your advisor rather "
         "than forcing an automatic change."
     ),
+    ("P064", "references_inter_entry_spacing_too_wide"): (
+        "The space between the highlighted references spans more than two lines "
+        "when measured against the line spacing inside an entry. Use single spacing within "
+        "each reference and double spacing between consecutive references. "
+        "Check for extra paragraph spacing or blank lines after each entry."
+    ),
     ("P064", "references_inter_entry_spacing_too_tight"): (
         "Gaps between consecutive reference entries appear close to the "
         "single-line spacing measured inside those entries. "

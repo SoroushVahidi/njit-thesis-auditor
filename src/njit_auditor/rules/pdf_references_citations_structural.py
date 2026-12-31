@@ -31,8 +31,8 @@ by sequential labels or repeated hanging indentation, independently of gaps.
 The November 9, 2026 reviewer feedback specifies single spacing within each
 reference and double spacing between references. Guidelines para 139 retain
 advisor/discipline citation-style choice; no exact point-pitch standard is stated.
-Only clear single-like separators calibrated by measured internal wraps and
-clear double-like internal gaps with reliable font evidence are reported.
+Measured internal wraps calibrate single-like separators and repeated extra
+whole lines between entries. Double-like internal gaps require reliable fonts.
 Ambiguous boundaries, page-crossing gaps and intermediate pitches abstain.
 Existing indentation and irregularity thresholds remain unchanged.
 
@@ -775,7 +775,7 @@ def _check_spacing(
 
 # OS-009 compliance checks use boundaries independent of vertical spacing.
 # The reviewer specifies single-within/double-between; these evidence bands
-# deliberately report only clear single-like separators / double-like wraps.
+# distinguish single-like separators from double-like wraps.
 # They are not an NJIT point-size standard or a change to P023/R036 thresholds.
 _NUMERIC_DOI_TAIL_RE = re.compile(r"^\s*\d+\.\s+doi\s*:\s*10\.\d{4,9}/\S+", re.I)
 _NUMBERED_ENTRY_RE = re.compile(r"^\s*(?:\[(\d+)\]|\((\d+)\)|(\d+)\.)\s+\S")
@@ -1087,24 +1087,55 @@ def _check_spacing_pattern(
             if _SINGLE_PITCH_FONT_MIN <= pitch / size <= _SINGLE_PITCH_FONT_MAX
             and pitch <= single_pitch * 1.25
         ]
-        if len(tight) >= 3:
+        # A uniformly over-spaced list can pass the irregularity check.
+        # Require consecutive labels to distinguish separate references from
+        # hanging paragraphs, and a complete single-line pattern at reporting
+        # precision. Never calibrate from headings, page breaks or separators.
+        wide: list[tuple[float, PdfTextLine, PdfTextLine]] = []
+        if (
+            mode == "sequential_numeric_labels"
+            and len(single) == sum(len(entry) - 1 for entry in entries)
+            and all(round(step, 1) == round(single_pitch, 1) for step in single)
+            and all(row.baseline_y is not None for entry in entries for row in entry)
+        ):
+            for (pitch, _), first, second in between:
+                steps = round(pitch / single_pitch)
+                if steps > 2 and round(pitch, 1) == round(steps * single_pitch, 1):
+                    wide.append((pitch, first, second))
+        for gaps, issue, message, fix in (
+            (
+                tight, "references_inter_entry_spacing_too_tight",
+                "Consecutive reference entries have gaps close to the measured "
+                "single-line spacing within entries. Use double spacing between references "
+                "while keeping each reference single-spaced internally.",
+                common["suggested_fix"],
+            ),
+            (
+                wide, "references_inter_entry_spacing_too_wide",
+                "Extra blank lines appear between consecutive reference entries. "
+                "Use double spacing between references and single spacing within each entry.",
+                "Remove extra blank lines. Use double spacing between references "
+                "and single spacing within each entry.",
+            ),
+        ):
+            if len(gaps) < 3:
+                continue
             findings.append(
                 AuditFinding(
                     rule_id=_RULE_ID,
                     severity=Severity.WARNING,
                     page=page.page_number,
-                    message="Consecutive reference entries have gaps close to the measured "
-                    "single-line spacing within entries. Use double spacing between references "
-                    "while keeping each reference single-spaced internally.",
+                    message=message,
                     details={
                         **common,
-                        **_spacing_targets(tight),
-                        "issue_type": "references_inter_entry_spacing_too_tight",
-                        "affected_gap_count": str(len(tight)),
+                        **_spacing_targets(gaps),
+                        "issue_type": issue,
+                        "suggested_fix": fix,
+                        "affected_gap_count": str(len(gaps)),
                         "measured_inter_entry_gap_count": str(len(between)),
                         "single_line_pitch_pt": f"{single_pitch:.1f}",
                         "median_inter_entry_pitch_pt": (
-                            f"{statistics.median(pitch for pitch, _, _ in tight):.1f}"
+                            f"{statistics.median(pitch for pitch, _, _ in gaps):.1f}"
                         ),
                     },
                 )
@@ -1276,6 +1307,7 @@ def check_pdf_references_citations_structural(
       C. references_entry_spacing_inconsistent — irregular inter-entry gaps.
       D. references_entry_not_single_spaced — supported double-like internal gaps.
       E. references_inter_entry_spacing_too_tight — supported single-like separators.
+         references_inter_entry_spacing_too_wide — repeated extra whole lines.
 
     Returns an empty list when no supported finding applies. Later B/C abstentions
     preserve independently established D/E compliance findings.

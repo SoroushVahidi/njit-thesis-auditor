@@ -809,6 +809,10 @@ _ISSUE_TEMPLATES: dict[tuple[str, str], str] = {
         "double-spaced. Use single spacing within each reference, while keeping "
         "double spacing between consecutive entries."
     ),
+    ("P064", "references_inter_entry_spacing_too_wide"): (
+        "There appears to be extra space between references on page {page}. "
+        "Use double spacing between entries and single spacing within each entry."
+    ),
     ("P064", "references_inter_entry_spacing_too_tight"): (
         "Likely problem: Gaps between reference entries on page {page} are close "
         "to the single-line spacing within entries. Use double spacing between "

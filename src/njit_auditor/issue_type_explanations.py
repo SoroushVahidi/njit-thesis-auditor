@@ -144,6 +144,7 @@ _ISSUE_TYPE_LABELS: dict[str, str] = {
     "references_heading_gap_missing": "Spacing after the references heading",
     "references_entry_not_single_spaced": "Reference entries not single-spaced",
     "references_inter_entry_spacing_too_tight": "Reference inter-entry spacing too tight",
+    "references_inter_entry_spacing_too_wide": "Extra space between reference entries",
     "toc_page_numbers_not_nondecreasing": "TOC page numbers not in ascending order",
     "toc_entry_numbers_not_nondecreasing": "TOC section numbers not in order",
     "lot_entry_has_terminal_period": "List of Tables entry has terminal period",
@@ -1016,6 +1017,9 @@ _RULE_ISSUE_EXPLANATIONS: dict[tuple[str, str], str] = {
     ("P068", "approval_page_rank_order_review"): (
         "Two consecutive NJIT faculty entries appear in ascending rank order. "
         "Keep advisors first and verify the other faculty entries in descending rank order."
+    ),
+    ("P064", "references_inter_entry_spacing_too_wide"): (
+        "Several gaps between references exceed double spacing by one or more whole lines."
     ),
     ("P064", "references_inter_entry_spacing_too_tight"): (
         "Measured gaps between consecutive reference entries are close to the "
