@@ -145,6 +145,7 @@
     "tests/test_p023_bullet_wraps.py",
     "tests/test_p023_inline_paragraph_gap.py",
     "tests/test_p023_numbered_item_spacing.py",
+    "tests/test_p023_wrap_explanations.py",
     "tests/test_p024_mixed_case_title_tokens.py",
     "tests/test_p024_ruled_table_entries.py",
     "tests/test_p024_sentence_case_colon.py",
