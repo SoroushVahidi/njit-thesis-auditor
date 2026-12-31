@@ -6,6 +6,7 @@ import calendar
 import re
 from collections.abc import Iterator
 from dataclasses import dataclass
+from datetime import date
 
 from njit_auditor.pdf_layout import open_pdf_source
 from njit_auditor.pdf_models import BBox, PdfDocument, PdfPage, format_bbox_detail
@@ -54,6 +55,17 @@ _PERIODICAL_NUMBER = re.compile(
 )
 _RETRIEVAL = re.compile(rf"^Retrieved {_MONTH} \d{{1,2}}, (?:19|20)\d{{2}} from ", re.I)
 _TITLE_BOUNDARY = re.compile(r"\w{2,}[”’\"]?[.!?][”’\"]?\s+[^\W\d_]")
+_YEAR_AFTER_ACCESS = re.compile(
+    r"\. (?:Accessed|Retrieved) (?P<access>\d{4}-\d{2}-\d{2})\. "
+    r"(?P<date>\((?P<year>19\d{2}|20\d{2})\))\. ", re.I,
+)
+
+
+def _joined_identifier(source: str) -> str:
+    # A justified PDF can separate URL punctuation, wrap a path segment
+    # or split a numeric DOI suffix. Only rejoin inside the source field.
+    source = re.sub(r" ?([:/-]) ?", r"\1", source.replace(" . ", "."))
+    return re.sub(r"(?<=\.) (?=\d)| (?=\w+/)", "", source)
 
 
 def _publication_day(match: re.Match[str], before: str, after: str) -> bool:
@@ -79,11 +91,7 @@ def _publication_day(match: re.Match[str], before: str, after: str) -> bool:
         return False
     if re.fullmatch(r"arXiv: \d{4}\.\d{4,5}(?:v\d+)?\.?", source, re.I):
         return True
-    # A justified PDF can separate URL punctuation, wrap a path segment
-    # or split a numeric DOI suffix. Only rejoin inside the source field.
-    source = re.sub(r" ?([:/-]) ?", r"\1", source.replace(" . ", "."))
-    source = re.sub(r"(?<=\.) (?=\d)| (?=\w+/)", "", source)
-    return _IDENTIFIER.fullmatch(source) is not None
+    return _IDENTIFIER.fullmatch(_joined_identifier(source)) is not None
 
 
 def _venue_dates(tail: str, original: str) -> Iterator[re.Match[str]]:
@@ -116,14 +124,31 @@ def _publication_dates(tail: str, original: str) -> Iterator[re.Match[str]]:
     for match in _DAY_DATE.finditer(tail):
         if _publication_day(match, original[:match.start()], original[match.end():]):
             yield match
+    # A complete access note can precede a separate publication field.
+    # Require a later access year so its own year is never the target.
+    for match in _YEAR_AFTER_ACCESS.finditer(original):
+        before = original[:match.start()]
+        if any(p.search(before) for p in (_IDENTIFIER, _DISTINCT_DATE_CONTEXT, _DAY_EVENT)):
+            continue
+        try:
+            accessed = date.fromisoformat(match["access"])
+        except ValueError:
+            continue
+        source = _joined_identifier(original[match.end():])
+        if accessed.year > int(match["year"]) and re.fullmatch(r"https?://\S+", source, re.I):
+            yield match
 
 
 @dataclass(frozen=True)
 class RepeatedDate:
     date: str
     fragments: tuple[tuple[int, str], ...]
+    after_access_note: bool = False
 
     def correction(self) -> str:
+        if self.after_access_note:
+            return (f"Keep {self.date} after the authors. "
+                    "Remove only the repeated year in parentheses. Keep the access date.")
         if "," in self.date:
             return (f"Keep {self.date} once after the authors. "
                     "Remove the duplicate. Keep any access date.")
@@ -183,7 +208,10 @@ def repeated_publication_date(rows: list[str]) -> RepeatedDate | None:
             if offset < stop and start < end:
                 fragments.append((index, joined[max(start, offset):min(stop, end)]))
             offset = end + 1
-        return RepeatedDate(match["date"][1:-1].strip(), tuple(fragments))
+        return RepeatedDate(
+            match["date"][1:-1].strip(), tuple(fragments),
+            after_access_note="access" in match.groupdict(),
+        )
     return None
 
 
