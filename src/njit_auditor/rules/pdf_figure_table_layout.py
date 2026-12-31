@@ -42,7 +42,9 @@ from njit_auditor.pdf_models import (
 )
 from njit_auditor.rules.pdf_captions import (
     CAPTION_START_RE,
+    MIN_CAPTION_BODY_LEN,
     CaptionLine,
+    _page_context,
     detect_caption_lines,
     normalize_caption_candidate_text,
     normalize_caption_text,
@@ -463,6 +465,54 @@ def _append_finding(
     )
 
 
+def _check_scheme_image(
+    findings: list[AuditFinding], page: PdfPage, frame: PdfReadingFrame,
+) -> None:
+    """A numbered scheme can own a figure body without a Figure label.
+
+    Require an isolated image and a bold scheme number followed by a
+    regular-weight description. Keep this evidence local to body centering.
+    """
+    if not page.graphic_blocks or page.vector_graphics:
+        return
+    lines = _collect_page_lines(page)
+    labels = [
+        line for line in lines
+        if re.match(r"^Scheme\s+\d+\.\d+\.\s+[A-Z]", line.text.strip())
+    ]
+    if len(labels) != 1 or _page_context(page) != "body":
+        return
+    label = labels[0]
+    spans = [span for span in label.spans if span.text.strip()]
+    if (
+        len(spans) < 2 or not spans[0].bold
+        or not re.fullmatch(r"Scheme\s+\d+\.\d+\.?", spans[0].text.strip())
+        or spans[1].bold
+        or len(label.text.split(".", 2)[-1].strip()) < MIN_CAPTION_BODY_LEN
+    ):
+        return
+    above, below = _candidate_graphic_blocks(page, frame, label.bbox)
+    if len(above) != 1 or below:
+        return
+    body = above[0].bbox
+    if body.x1 <= label.bbox.x0 or body.x0 >= label.bbox.x1:
+        return
+    if any(
+        line.text.strip() and body.y1 <= line.bbox.y0 < label.bbox.y0
+        for line in lines
+    ):
+        return
+    off_center, delta, tolerance = _centering_issue(frame, body)
+    if off_center:
+        # A scheme number is not a Figure identifier. Use the generic action.
+        _append_finding(
+            findings, to_source=frame.from_reading, issue_type="figure_body_not_centered",
+            float_type="figure", page_number=page.page_number, float_number="",
+            center_delta=delta, allowed_center_delta=tolerance,
+            bbox=body, body_bbox=body, caption_bbox=label.bbox,
+        )
+
+
 def check_pdf_figure_table_layout(pdf_document: PdfDocument) -> list[AuditFinding]:
     """Emit conservative P035 warnings for figure/table body layout on body pages."""
 
@@ -470,6 +520,10 @@ def check_pdf_figure_table_layout(pdf_document: PdfDocument) -> list[AuditFindin
     frames = {page.page_number: _reading_frame_page(page) for page in pdf_document.pages}
 
     captions = detect_caption_lines(pdf_document)
+    caption_pages = {caption.page_number for caption in captions}
+    for page, reading_frame in frames.values():
+        if page.page_number not in caption_pages:
+            _check_scheme_image(findings, page, reading_frame)
     for caption in captions:
         if caption.context != "body":
             continue

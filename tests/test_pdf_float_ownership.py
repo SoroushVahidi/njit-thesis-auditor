@@ -194,3 +194,41 @@ def test_roman_math_script_exemption_requires_baseline_and_font_evidence(
         bbox=BBox(x0=108, y0=191, x1=132, y1=204),
     )
     assert _is_table_math_script(script, line) is expect_script
+
+
+@pytest.mark.parametrize(
+    ("center", "bold", "description", "intervening", "expected"),
+    [
+        (260, True, ". Synthetic assembly sequence.", False, True),
+        (306, True, ". Synthetic assembly sequence.", False, False),
+        (305, True, ". Synthetic assembly sequence.", False, True),
+        (324, True, ". Synthetic assembly sequence.", False, False),
+        (260, False, ". Synthetic assembly sequence.", False, False),
+        (260, True, " shows the assembly sequence.", False, False),
+        (260, True, ". Synthetic assembly sequence.", True, False),
+    ],
+)
+def test_numbered_scheme_measures_only_its_own_image(
+    tmp_path: Path, center: int, bold: bool, description: str, intervening: bool, expected: bool,
+) -> None:
+    path = tmp_path / "scheme.pdf"
+    with fitz.open() as pdf:
+        page = pdf.new_page(width=612, height=792)
+        image = fitz.Pixmap(fitz.csRGB, (0, 0, 200, 100), False)
+        image.clear_with(80)
+        page.insert_image(fitz.Rect(center - 100, 150, center + 100, 250), pixmap=image)
+        if intervening:
+            page.insert_text((108, 275), "A different paragraph separates the objects.")
+        end = 108 + fitz.get_text_length("Scheme 2.1", fontname="tibo", fontsize=12)
+        page.insert_text((108, 305), "Scheme 2.1", fontname="tibo" if bold else "tiro", fontsize=12)
+        page.insert_text((end, 305), description, fontname="tiro", fontsize=12)
+        pdf.save(path)
+    results = check_pdf_figure_table_layout(load_pdf_layout(str(path)))
+    if not expected:
+        assert not results
+        return
+    (result,) = results
+    assert result.details["issue_type"] == "figure_body_not_centered"
+    assert result.details["bbox"] == result.details["body_bbox"]
+    assert result.details["bbox"] != result.details["caption_bbox"]
+    assert "Figure 2.1" not in result.details["suggested_fix"]
