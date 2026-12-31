@@ -13,15 +13,20 @@ from __future__ import annotations
 import re
 
 from njit_auditor.models import AuditFinding, Severity
-from njit_auditor.pdf_models import PdfDocument, PdfPage, PdfTextLine
+from njit_auditor.pdf_models import BBox, PdfDocument, PdfPage, PdfTextLine, format_bbox_detail
 from njit_auditor.rules.pdf_biosketch_degree_ordering import (
     _YEAR_RE,
     _find_biosketch_page_and_heading_y,
 )
 from njit_auditor.rules.pdf_biosketch_publication_layout import (
+    _PUBLICATION_HEADING_KEYS,
     _group_paragraphs,
     _has_hanging_indent,
     _is_usable_line,
+    _letters_key,
+    _publication_section_rows,
+    _rows_for_page,
+    _split_entries,
 )
 from njit_auditor.rules.pdf_headings import normalize_heading_text
 
@@ -173,24 +178,60 @@ def check_pdf_biosketch_publication_ordering(
         return []
 
     zone = _find_publication_zone(page, heading_bottom_y)
-    if zone is None:
-        return []
+    if zone is not None:
+        lines = _zone_lines(page, *zone)
+        findings = _check_blocks(page, _group_paragraphs(lines))
+        if findings:
+            return findings
 
-    zone_start_y, zone_end_y = zone
-    lines = _zone_lines(page, zone_start_y, zone_end_y)
-    if not lines:
+    # A short date-only tail is not usable as a standalone citation line.
+    # Keep it inside a visually delimited hanging entry instead of losing it
+    # during line filtering. Use the layout check's section and row boundaries.
+    headings = [
+        row for row in _rows_for_page(page)
+        if row.y0 > heading_bottom_y and _letters_key(row.text) in _PUBLICATION_HEADING_KEYS
+    ]
+    if len(headings) != 1:
         return []
+    rows = _publication_section_rows(page, heading_bottom_y)
+    entries, method = _split_entries(rows)
+    if method != "hanging_indent" or any(_is_stop_heading(row.text) for row in rows):
+        return []
+    blocks = [
+        [
+            PdfTextLine(
+                text=row.text, bbox=BBox(x0=row.x0, y0=row.y0, x1=row.x1, y1=row.y1)
+            )
+            for row in entry
+        ]
+        for entry in entries
+    ]
+    if any(not _is_usable_line(block[0]) or not _has_hanging_indent(block) for block in blocks):
+        return []
+    return _check_blocks(page, blocks, locate=True)
 
-    blocks = _group_paragraphs(lines)
+
+def _block_box(lines: list[PdfTextLine]) -> str:
+    return format_bbox_detail((
+        min(line.bbox.x0 for line in lines), min(line.bbox.y0 for line in lines),
+        max(line.bbox.x1 for line in lines), max(line.bbox.y1 for line in lines),
+    ))
+
+
+def _check_blocks(
+    page: PdfPage, blocks: list[list[PdfTextLine]], *, locate: bool = False,
+) -> list[AuditFinding]:
     candidate_blocks = [block for block in blocks if _is_candidate_block(block)]
     if _has_suspected_multi_column_layout(candidate_blocks):
         return []
 
     comparable_years: list[int] = []
+    comparable_blocks = []
     for block in candidate_blocks:
         year = _representative_year(block)
         if year is not None:
             comparable_years.append(year)
+            comparable_blocks.append(block)
 
     if len(comparable_years) < _MIN_COMPARABLE_ENTRIES:
         return []
@@ -206,6 +247,11 @@ def check_pdf_biosketch_publication_ordering(
     if inversion_count == 0:
         return []
 
+    location = {}
+    if locate:
+        pair = comparable_blocks[first_inversion_index:first_inversion_index + 2]
+        location["bbox"] = _block_box([line for block in pair for line in block])
+        location["highlight_bboxes"] = " | ".join(_block_box(block) for block in pair)
     confidence = "high" if len(comparable_years) >= 4 else "medium"
     return [
         AuditFinding(
@@ -218,6 +264,7 @@ def check_pdf_biosketch_publication_ordering(
                 "chronological ordering."
             ),
             details={
+                **location,
                 "issue_type": "biosketch_publication_order_suspicious",
                 "entry_candidate_count": str(len(candidate_blocks)),
                 "comparable_entry_count": str(len(comparable_years)),

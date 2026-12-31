@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import fitz
+import pymupdf as fitz
 
 from njit_auditor.pdf_layout import load_pdf_layout
 from njit_auditor.pdf_models import PdfDocument
@@ -252,3 +252,63 @@ def test_privacy_doi_and_url_not_leaked(tmp_path: Path) -> None:
     assert "http://" not in payload
     assert "https://" not in payload
     assert "placeholder.invalid" not in payload
+
+
+def _compact_sketch(
+    tmp_path: Path,
+    years: list[str],
+    *,
+    heading: str = "Publications and Presentations:",
+    split_section: bool = False,
+    hanging: bool = True,
+) -> PdfDocument:
+    doc = _make_biosketch_publication_doc(add_publication_heading=False)
+    page = doc[0]
+    page.insert_text((_MARGIN_L, 195), heading, fontsize=12)
+    y = 222
+    for index, year in enumerate(years):
+        if split_section and index == 2:
+            page.insert_text((_MARGIN_L, y), "Presentations:", fontsize=12)
+            y += 24
+        page.insert_text((_MARGIN_L, y), "Example author. Synthetic research report,", fontsize=12)
+        x = _HANGING_X if hanging else _MARGIN_L
+        page.insert_text((x, y + 14), "Sample venue, volume and issue,", fontsize=12)
+        page.insert_text((x, y + 28), f"{year}.", fontsize=12)
+        y += 52
+    return _load(doc, tmp_path)
+
+
+def test_hanging_publications_include_short_year_tails_and_locate_inversion(
+    tmp_path: Path,
+) -> None:
+    for heading in ("Publications and Presentations:", "Publications and Presentations"):
+        document = _compact_sketch(tmp_path, ["2020", "2017", "2021"], heading=heading)
+        finding, = check_pdf_biosketch_publication_ordering(document)
+        assert finding.rule_id == "P067"
+        assert finding.details["comparable_entry_count"] == "3"
+        assert finding.details["first_inversion_index"] == "1"
+        left, top, _, bottom = map(float, finding.details["bbox"].split(","))
+        assert left == _MARGIN_L and 250 < top < 274 and 354 < bottom < 370
+        assert len(finding.details["highlight_bboxes"].split(" | ")) == 2
+        assert "synthetic" not in str(finding.details).lower()
+
+
+def test_hanging_publications_preserve_ordering_limits(tmp_path: Path) -> None:
+    for years in (
+        ["2021", "2020", "2017"],
+        ["2017", "2018", "2019"],
+        ["2017", "2021"],
+        ["2017", "2018 and 2020", "2021"],
+        ["2017", "2018 doi:10.0000/placeholder", "2021"],
+    ):
+        assert not check_pdf_biosketch_publication_ordering(_compact_sketch(tmp_path, years))
+
+
+def test_no_inference_across_unrelated_sections_or_flush_rows(tmp_path: Path) -> None:
+    years = ["2020", "2017", "2021"]
+    for doc in (
+        _compact_sketch(tmp_path, years, heading="Education:"),
+        _compact_sketch(tmp_path, years, split_section=True),
+        _compact_sketch(tmp_path, years, hanging=False),
+    ):
+        assert not check_pdf_biosketch_publication_ordering(doc)
