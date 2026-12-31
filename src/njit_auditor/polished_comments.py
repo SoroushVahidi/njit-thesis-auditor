@@ -2280,6 +2280,15 @@ def build_polished_comment(
         body = _p020_title_case_comment(page=page, details=safe_details)
         return _finish_comment(body, rule_id=rule_id, issue_type=issue, specific=True)
 
+    if rule_id == "P024" and safe_details.get("expected_or_reason") == (
+        "word_after_colon_requires_capital"
+    ):
+        body = (
+            f"A word after a colon on page {_safe_page_label(page)} starts with a lowercase "
+            "letter. Capitalize the first word after the colon and keep sentence case."
+        )
+        return _finish_comment(body, rule_id=rule_id, issue_type=issue, specific=True)
+
     if rule_id == "P024" and issue == "toc_level_capitalization":
         body = _p024_toc_level_comment(page=page, details=safe_details)
         return _finish_comment(body, rule_id=rule_id, issue_type=issue, specific=True)

@@ -7,13 +7,14 @@ Source: NJIT Thesis and Dissertation Formatting Guidelines;
         Titles Examples Level 1-5.docx; Self-Self Assessment Sheet.pdf
   - TOC Level 1 chapter/front-matter entries: ALL CAPS (Q049)
   - TOC Level 2 entries: Title Case (Q050)
-  - TOC Level 3 entries: Sentence case (Q051; clear Title Case only)
+  - TOC Level 3 entries: Sentence case (Q051)
   - List of Tables titles: Title Case (Q065; public card R024D)
   - List of Figures descriptions: Sentence case (Q074; public card R024E)
 
 Ester's 2026-11-09 instruction restores sentence case for figure descriptions.
 The existing list_of_figures_title_case subtype is retained as a compatibility
-key for R024E; it now reports clear excess capitals, never lowercase major words.
+key for R024E. Check excess capitals and lowercase starts after a subtitle
+colon independently, without applying Title Case to the rest of the entry.
 
 Terminal punctuation is owned elsewhere: P053 (List of Tables), P054
 (Table of Contents), and P040 (List of Figures).
@@ -38,6 +39,7 @@ from njit_auditor.rules.pdf_heading_levels import (
 )
 from njit_auditor.rules.pdf_title_capitalization import (
     MINOR_WORDS,
+    _words_with_sep_info,
     check_njit_title_case_phrase,
     is_minor_word,
     looks_like_acronym,
@@ -252,6 +254,71 @@ def _obvious_not_all_caps(text: str) -> bool:
 # ---------------------------------------------------------------------------
 
 
+def _sentence_case_colon(
+    context: TocPageContext, index: int, title: str, box: BBox,
+) -> AuditFinding | None:
+    """Check only the subtitle initial within an otherwise sentence-case entry."""
+    if ":" not in title:
+        return None
+    words = _words_with_sep_info(title)
+    issues = []
+    for issue in check_njit_title_case_phrase(title):
+        if issue["reason"] != "word_after_separator_requires_capital":
+            continue
+        word, _, start, end = words[int(issue["position"])]
+        # Exclude symbols, ratios, technical identifiers and single-letter
+        # variables. A standalone article can introduce a subtitle.
+        if (
+            not re.search(r"(?<!:):\s+$", title[:start])
+            or not word.isalpha() or (len(word) == 1 and word != "a")
+            or (end < len(title) and title[end] not in " .,;:!?")
+        ):
+            continue
+        issues.append(issue)
+    if not issues:
+        return None
+    # A wrapped entry can omit a separately drawn phrase near the folio
+    # column. Require the complete sequence on the page so that a word on
+    # the next row cannot become a false subtitle initial.
+    physical = sorted(
+        (line for block in context.page.text_blocks for line in block.lines
+         if box.y0 <= (line.bbox.y0 + line.bbox.y1) / 2 <= box.y1
+         and box.x0 <= (line.bbox.x0 + line.bbox.x1) / 2 <= box.x1),
+        key=lambda line: (line.baseline_y or line.bbox.y0, line.bbox.x0),
+    )
+    printed = normalize_title_text(" ".join(line.text for line in physical))
+    if "".join(title.split()) not in "".join(printed.split()):
+        return None
+    toc = context.page_type == "table_of_contents"
+    subject = "Level 3 Table of Contents entry" if toc else "List of Figures description"
+    diagnostic = title_case_diagnostic_details(
+        title, issues, subject=subject, title_bbox=box, complete=False,
+    )
+    details = {
+        "page_number": str(context.page.page_number),
+        "page_type": context.page_type,
+        "issue_type": "toc_level_capitalization" if toc else "list_of_figures_title_case",
+        "entry_index": str(index),
+        "bbox": format_bbox_detail(box),
+        "source_q_rule_id": "Q051" if toc else "Q074",
+        "expected_or_reason": "word_after_colon_requires_capital",
+        "flagged_word": issues[0]["word"],
+        "corrected_word": issues[0]["expected"],
+        "confidence": "medium",
+        "suggested_fix": (
+            "Capitalize the first word after the colon. Keep the rest in sentence case."
+        ),
+        **diagnostic,
+    }
+    if toc:
+        details["entry_level"] = "3"
+    return AuditFinding(
+        rule_id="P024", severity=Severity.WARNING, page=context.page.page_number,
+        message=f"A word following a colon in this {subject} starts with a lowercase letter.",
+        details=details,
+    )
+
+
 def _check_toc_page(
     context: TocPageContext,
     entries: list[TocEntryLine],
@@ -353,6 +420,9 @@ def _check_toc_page(
                 or abs(entry.page_number_right_x - page_number_edge) > 12.0
             ):
                 continue
+            colon = _sentence_case_colon(context, entry_index, match["title"], entry.line.bbox)
+            if colon:
+                findings.append(colon)
             capitalized = _level3_title_case_words(
                 match.group("title"), proper_nouns, prose_case_counts
             )
@@ -498,6 +568,17 @@ def _check_list_case_page(
             # Remove a numeric-only label too: it is not the first word of the
             # description. Numeric-only LoF labels are valid (Ester 2026-11-17).
             description = _LIST_ENTRY_NUMBER_RE.sub("", entry_text).lstrip(" .):-")
+            if ":" in description and _LIST_ENTRY_NUMBER_RE.match(entry.cleaned_text):
+                boxes = [row.line.bbox for row in (entry, *continuations)]
+                colon = _sentence_case_colon(
+                    context, entry_index, description,
+                    BBox(
+                        x0=min(b.x0 for b in boxes), y0=min(b.y0 for b in boxes),
+                        x1=max(b.x1 for b in boxes), y1=max(b.y1 for b in boxes),
+                    ),
+                )
+                if colon:
+                    findings.append(colon)
             capitalized = [
                 word for sentence in re.split(
                     r"(?<=[.!?])\s+|(?:\([a-z]\)|\b[a-z]\))\s*", description
