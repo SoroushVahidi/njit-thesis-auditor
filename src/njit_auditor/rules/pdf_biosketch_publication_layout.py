@@ -383,37 +383,44 @@ def check_pdf_biosketch_publication_layout(
     }
 
     # Q028 (first half): wrapped lines inside one entry are single-spaced.
+    within_pitches: list[float] = []
+    affected: list[tuple[int, float, str]] = []
     for entry_index, entry in enumerate(entries):
         pitches = [_line_step(earlier, later) for earlier, later in zip(entry, entry[1:])]
-        if pitches and max(pitches) > max_within_pitch:
-            return findings + [
-                AuditFinding(
-                    rule_id="P045",
-                    severity=Severity.WARNING,
-                    page=page.page_number,
-                    message=(
-                        "Wrapped lines within a publication/presentation entry on the "
-                        "Biographical Sketch page do not appear to be single-spaced."
-                    ),
-                    details={
-                        **base_details,
-                        "issue_type": "biosketch_publication_wrapped_line_spacing_not_single",
-                        "entry_index": str(entry_index),
-                        "bbox": _rows_bbox(entry),
-                        "observed_line_pitch_points": f"{max(pitches):.1f}",
-                        "max_single_spacing_pitch_points": f"{max_within_pitch:.1f}",
-                        "font_size_points": f"{font_size:.1f}",
-                    },
-                )
-            ]
+        within_pitches.extend(pitches)
+        widest = max(pitches, default=0.0)
+        if widest > max_within_pitch:
+            affected.append((entry_index, widest, _rows_bbox(entry)))
+    if affected:
+        # Keep the first entry as the card's measurement and location. Separate
+        # highlights avoid marking compliant entries between affected ones.
+        first_index, first_pitch, first_box = affected[0]
+        details = {
+            **base_details,
+            "issue_type": "biosketch_publication_wrapped_line_spacing_not_single",
+            "entry_index": str(first_index),
+            "bbox": first_box,
+            "observed_line_pitch_points": f"{first_pitch:.1f}",
+            "max_single_spacing_pitch_points": f"{max_within_pitch:.1f}",
+            "font_size_points": f"{font_size:.1f}",
+        }
+        if len(affected) > 1:
+            details["highlight_bboxes"] = " | ".join(box for _, _, box in affected)
+        return findings + [
+            AuditFinding(
+                rule_id="P045",
+                severity=Severity.WARNING,
+                page=page.page_number,
+                message=(
+                    "Wrapped lines within a publication/presentation entry on the "
+                    "Biographical Sketch page do not appear to be single-spaced."
+                ),
+                details=details,
+            )
+        ]
 
     # Q028 (second half): a blank line separates consecutive entries, measured
     # against the entries' own line pitch so it does not depend on font size.
-    within_pitches = [
-        _line_step(earlier, later)
-        for entry in entries
-        for earlier, later in zip(entry, entry[1:])
-    ]
     required_pitch = BLANK_LINE_MIN_PITCH_RATIO * _median(within_pitches)
     for entry_index, (earlier_entry, later_entry) in enumerate(zip(entries, entries[1:])):
         last_row = earlier_entry[-1]
