@@ -25,7 +25,7 @@ def _block(text: str, y: int, left: int, right: int, *, bold: bool = False) -> P
 def _document(
     *, title: str = "Model Results", listed: str | None = None, number: str = "1.2.3",
     folio: str = "2", lowercase: int = 3, uppercase: int = 0, split: bool = True,
-    bold: bool = True, extra_column: bool = False, edge: int = 540,
+    bold: bool = True, extra_column: bool = False, edge: int = 540, y: int = 240,
 ) -> PdfDocument:
     toc = PdfPage(page_number=1, width=612, height=792, text_blocks=[
         _block("TABLE OF CONTENTS", 75, 185, 425, bold=True),
@@ -41,11 +41,11 @@ def _document(
           for i, word in enumerate(prose)],
     ])
     blocks = (
-        [_block(number, 240, 108, 135, bold=True), _block(title, 240, 155, 257, bold=bold)]
-        if split else [_block(f"{number} {title}", 240, 108, 257, bold=bold)]
+        [_block(number, y, 108, 135, bold=True), _block(title, y, 155, 257, bold=bold)]
+        if split else [_block(f"{number} {title}", y, 108, 257, bold=bold)]
     )
     if extra_column:
-        blocks.append(_block("Other", 240, 190, 230, bold=True))
+        blocks.append(_block("Other", y, 190, 230, bold=True))
     body = PdfPage(page_number=3, width=612, height=792, text_blocks=blocks)
     return PdfDocument(path="synthetic", pages=[toc, start, body])
 
@@ -76,6 +76,44 @@ def test_matching_contents_and_body_each_have_a_local_correction(split: bool) ->
 ])
 def test_short_heading_requires_corroborating_case_and_layout(doc: PdfDocument) -> None:
     assert not check_pdf_heading_level_styles(doc)
+
+
+@pytest.mark.parametrize(("conjunction", "split"), [("and", True), ("or", False)])
+def test_coordinated_title_changes_only_the_last_word(conjunction: str, split: bool) -> None:
+    doc = _document(title=f"Model {conjunction} Results", split=split)
+    (entry,) = [
+        f for f in check_pdf_toc_list_formatting(doc) if f.details.get("entry_level") == "3"
+    ]
+    assert entry.details["capitalized_major_word_count"] == "1"
+    (heading,) = check_pdf_heading_level_styles(doc)
+    assert heading.page == 3 and heading.details["issue_type"] == "level3_sentence_case_issue"
+    assert heading.details["corrected_example"] == f"1.2.3 Model {conjunction} results"
+    start, end = map(int, heading.details["_title_case_ranges"].split(","))
+    assert heading.details["corrected_from"][start:end] == "Results"
+
+
+@pytest.mark.parametrize("doc", [
+    _document(title="Model and Results", lowercase=2),
+    _document(title="Model or Results", uppercase=2),
+    _document(title="Design and Results"),
+    _document(title="Model with Results"),
+    _document(title="Model and NASA"),
+    _document(title="Model and results", listed="1.2.3 Model and Results"),
+    _document(title="Model and Results", listed="1.2.3 Model or Results"),
+    _document(title="Model and Results", number="1.2.4"),
+    _document(title="Model and Results", folio="3"),
+    _document(title="Model and Results", edge=490),
+    _document(title="Model and Results", bold=False),
+    _document(title="Model and Results", extra_column=True),
+])
+def test_coordinated_heading_needs_both_prose_terms_and_exact_listing(doc: PdfDocument) -> None:
+    assert not check_pdf_heading_level_styles(doc)
+
+
+@pytest.mark.parametrize(("y", "expected"), [(118, 0), (119, 1), (673, 1), (674, 0)])
+def test_listed_pair_respects_running_header_and_footer_zones(y: int, expected: int) -> None:
+    doc = _document(title="Model and Results", y=y)
+    assert len(check_pdf_heading_level_styles(doc)) == expected
 
 
 def test_unlisted_long_heading_still_uses_independent_body_evidence() -> None:

@@ -934,7 +934,7 @@ def _level_four_run_in_layout(
 def _listed_sections(
     pdf_doc: PdfDocument, proper_nouns: frozenset[str],
 ) -> tuple[dict[int, set[str]], dict[int, set[str]]]:
-    """Index listed sections and exact two-word P024 corrections by body page."""
+    """Index listed sections and exact short-title P024 corrections by body page."""
     from njit_auditor.rules.pdf_toc_alignment import (
         detect_toc_like_pages,
         extract_toc_entry_lines,
@@ -964,9 +964,9 @@ def _listed_sections(
             if ":" in text or _L3_RE.match(entry.cleaned_text):
                 titles.setdefault(start + int(folio) - 1, set()).add(text.casefold())
 
-        # A two-word heading cannot independently exhibit two noninitial
-        # capitals. Require the existing TOC check, including prose usage,
-        # ambiguity and page-column checks. Keep case and word boundaries.
+        # Two major words, optionally joined by "and" or "or", supply only
+        # one noninitial capital. Require P024 to confirm the prose usage
+        # and page column. Preserve the exact conjunction and case.
         entries = extract_toc_logical_entry_lines(context)
         candidates: dict[int, tuple[int, str]] = {}
         for index, entry in enumerate(entries):
@@ -974,7 +974,7 @@ def _listed_sections(
             title = _clean_entry_text(entry)
             match = _L3_RE.fullmatch(title)
             if (
-                match and re.fullmatch(r"[A-Za-z]+ [A-Z][a-z]+", match[2])
+                match and re.fullmatch(r"[A-Za-z]+(?: and| or)? [A-Z][a-z]+", match[2])
                 and folio and re.fullmatch(r"[1-9]\d{0,3}", folio)
             ):
                 candidates[index] = (start + int(folio) - 1, title)
