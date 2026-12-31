@@ -517,6 +517,9 @@ _ISSUE_TEMPLATES: dict[tuple[str, str], str] = {
     ("P017", "table_title_bold"): (
         "The title after the table number on page {page} appears in bold."
     ),
+    ("P017", "caption_source_repeated_in_list"): (
+        "A final citation on page {page} appears in both the caption and its list entry."
+    ),
     ("P017", "figure_label_not_bold"): (
         "The figure label and number on page {page} appear to be in regular type."
     ),

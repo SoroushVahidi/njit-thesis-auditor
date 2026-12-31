@@ -205,6 +205,7 @@ _ISSUE_TYPE_LABELS: dict[str, str] = {
     "lof_mixed_numbering_format": "List of Figures mixed numbering format",
     # Captions
     "figure_label_not_bold": "Figure label in regular type",
+    "caption_source_repeated_in_list": "Check source credit in list entry",
     "table_title_bold": "Bold table title",
     "figure_description_small_type": "Small type in figure description",
     "excessive_caption_line_spacing": "Wide internal caption spacing",
@@ -721,6 +722,9 @@ _RULE_ISSUE_EXPLANATIONS: dict[tuple[str, str], str] = {
     ),
     ("P017", "table_title_bold"): (
         "Use regular type for the title words after the bold table label and number."
+    ),
+    ("P017", "caption_source_repeated_in_list"): (
+        "Check whether this citation credits the source. Keep ordinary citations in place."
     ),
     ("P017", "figure_label_not_bold"): (
         "Apply bold to the word Figure and its number at the start of the description."

@@ -769,6 +769,7 @@ def check_pdf_captions(pdf_document: PdfDocument) -> list[AuditFinding]:
         detect_logical_caption_lines,
         locate_page_caption_end,
     )
+    from njit_auditor.rules.pdf_caption_sources import check_caption_sources
     from njit_auditor.rules.pdf_caption_spacing import check_page_caption_spacing
     from njit_auditor.rules.pdf_toc_alignment import (
         detect_toc_like_pages,
@@ -972,6 +973,7 @@ def check_pdf_captions(pdf_document: PdfDocument) -> list[AuditFinding]:
 
     findings.extend(_figure_label_weight(pdf_document, contexts))
     findings.extend(_figure_description_sizes(pdf_document, contexts, page_captions))
+    findings.extend(check_caption_sources(pdf_document, contexts, page_captions))
     tables = recognize_table_continuations(pdf_document)
     list_rows = [
         (context.page.page_number, entry)
