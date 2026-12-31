@@ -3,10 +3,14 @@
 import pymupdf as fitz
 import pytest
 
+from njit_auditor.high_volume_student_preview import p027_heading_location_label
 from njit_auditor.pdf_layout import load_pdf_layout
 from njit_auditor.pdf_models import PdfDocument
 from njit_auditor.report_outputs import audit_findings_to_json_dict
+from njit_auditor.report_view import build_report_view, report_view_to_dict
 from njit_auditor.rules.pdf_heading_levels import check_pdf_heading_level_styles
+from njit_auditor.student_cards import student_card_fields
+from njit_auditor.student_pdf_report import render_student_report_text
 
 _ISSUE = "level3_subtitle_initial_lowercase"
 
@@ -56,6 +60,53 @@ def test_subtitle_has_an_exact_word_box_and_keeps_the_heading(title: str) -> Non
         assert box == pytest.approx(target[:4], abs=0.051)
     assert page.model_dump() == original
     assert page.text_blocks[-1].lines[0].spans[0].char_x_bounds is None
+
+
+def test_same_page_subtitle_locations_use_distinct_numbers_without_title_text() -> None:
+    titles = {"1.2.9": "Field methods: testing the samples", "1.2.10": "Models: fitting the data"}
+    with fitz.open() as source:
+        toc = source.new_page()
+        toc.insert_text((205, 85), "TABLE OF CONTENTS")
+        for i, (number, title) in enumerate(titles.items()):
+            toc.insert_text((108, 165 + 30 * i), f"{number} {title} .......... 2")
+        source.new_page().insert_text((210, 85), "CHAPTER 1 INTRODUCTION")
+        page = source.new_page()
+        for i, (number, title) in enumerate(titles.items()):
+            page.insert_text((96, 150 + 90 * i), number, fontname="tibo", fontsize=12)
+            page.insert_text((156, 150 + 90 * i), title, fontname="tibo", fontsize=12)
+        doc = load_pdf_layout(source.tobytes())
+
+    findings = check_pdf_heading_level_styles(doc)
+    data = audit_findings_to_json_dict(findings, {"audit_type": "pdf"})
+    view = build_report_view(data, pdf_page_sizes=[(595, 842)] * 3)
+    cards = report_view_to_dict(view)["findings"]
+    text = render_student_report_text(cards, file_name="synthetic.pdf")
+    for card, number in zip(cards, titles, strict=True):
+        assert card["issue_type"] == _ISSUE and card["has_highlight"]
+        short = f"Level 3 heading {number}"
+        assert card["location_label"] == f"Page 3 — {short}"
+        assert student_card_fields(card)["student_location"] == short
+        assert f"Location: Page 3 — {short}\n" in text
+        assert titles[number] not in text
+
+
+@pytest.mark.parametrize("pattern", ["", "1.2", "1.2.3.4", "1.2.3 Title", "1.2.3\ntext"])
+def test_unverified_subtitle_numbers_stay_out_of_location(pattern: str) -> None:
+    details = {"issue_type": _ISSUE, "inferred_level": "3", "heading_pattern": pattern}
+    assert p027_heading_location_label(details, page_prefix="Page 3") == "Page 3"
+
+
+def test_subtitle_number_fallback_is_limited_to_level_three_without_preview() -> None:
+    details = {"issue_type": _ISSUE, "inferred_level": "3", "heading_pattern": "A.2.3"}
+    assert p027_heading_location_label(details, page_prefix="Page 3") == (
+        "Page 3 — Level 3 heading A.2.3"
+    )
+    for change in ({"inferred_level": "2"}, {"issue_type": "other"}):
+        assert p027_heading_location_label({**details, **change}, page_prefix="Page 3") == "Page 3"
+    details["line_preview"] = "A.2.3 Methods"
+    assert p027_heading_location_label(details, page_prefix="Page 3") == (
+        'Page 3 — Level 3 heading "A.2.3 Methods"'
+    )
 
 
 @pytest.mark.parametrize("title", [

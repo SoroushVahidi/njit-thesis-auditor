@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping, MutableSet
 
 from njit_auditor.title_case_student_preview import _bbox_fingerprint
@@ -134,6 +135,16 @@ def p027_heading_location_label(details: Mapping[str, str], *, page_prefix: str)
     """
     level = details.get("inferred_level", "").strip()
     heading_phrase = details.get("line_preview", "").strip()
+    # Subtitle word highlights omit the title preview. The section number
+    # distinguishes multiple corrections on one page without quoting the title.
+    if (
+        not heading_phrase
+        and level == "3"
+        and details.get("issue_type") == "level3_subtitle_initial_lowercase"
+    ):
+        number = details.get("heading_pattern", "").strip()
+        if re.fullmatch(r"(?:[0-9]+|[A-Z])\.[0-9]+\.[0-9]+", number):
+            return f"{page_prefix} — Level 3 heading {number}"
     if not level or not heading_phrase:
         return f"{page_prefix}"
     return f'{page_prefix} — Level {level} heading "{heading_phrase}"'
