@@ -346,8 +346,20 @@ def _paragraph_starts_with_run_in_heading(paragraph: list[PdfTextLine]) -> bool:
     return _is_run_in_heading_lead(paragraph[0], paragraph[1])
 
 
+def _has_parallel_section_candidate(page: PdfPage) -> bool:
+    """An uncaptioned grid can put a decimal value beside another cell."""
+    lines = [line for block in page.text_blocks for line in block.lines]
+    return any(
+        abs(line.bbox.y0 - peer.bbox.y0) <= SAME_ROW_Y_TOLERANCE_PT
+        and (line.bbox.x1 < peer.bbox.x0 or peer.bbox.x1 < line.bbox.x0)
+        for line in lines
+        if _BODY_SECTION_HEADING_RE.match(line.text.strip())
+        for peer in lines
+    )
+
+
 def _find_heading_exempt_paragraph_indices(
-    page: PdfPage, paragraphs: list[list[PdfTextLine]]
+    page: PdfPage, paragraphs: list[list[PdfTextLine]], tables: tuple[BBox, ...] = (),
 ) -> frozenset[int]:
     """Return paragraph indices for opening paragraphs immediately after a heading."""
 
@@ -355,7 +367,9 @@ def _find_heading_exempt_paragraph_indices(
     heading_spans: list[tuple[float, float]] = []
     for block in page.text_blocks:
         for line in block.lines:
-            if _is_section_heading_line(line):
+            # A decimal measurement can look like a numbered section. Its
+            # grid cell cannot reset the paragraph sequence outside the table.
+            if _is_section_heading_line(line) and not _paragraph_inside_ruled_table([line], tables):
                 heading_spans.append((line.bbox.y0, line.bbox.y1))
 
     for idx, paragraph in enumerate(paragraphs):
@@ -375,7 +389,7 @@ def _find_heading_exempt_paragraph_indices(
 
 
 def _find_split_heading_following_paragraph_indices(
-    page: PdfPage, paragraphs: list[list[PdfTextLine]]
+    page: PdfPage, paragraphs: list[list[PdfTextLine]], tables: tuple[BBox, ...] = (),
 ) -> frozenset[int]:
     """Return paragraph indices that follow split numbered headings like '4.3' + title."""
 
@@ -389,8 +403,10 @@ def _find_split_heading_following_paragraph_indices(
         clean = " ".join(line.text.strip().split())
         if not _SECTION_NUMBER_ONLY_RE.match(clean):
             continue
+        if _paragraph_inside_ruled_table([line], tables):
+            continue
         next_line = page_lines[index + 1] if index + 1 < len(page_lines) else None
-        if next_line is None:
+        if next_line is None or _paragraph_inside_ruled_table([next_line], tables):
             continue
         next_clean = " ".join(next_line.text.strip().split())
         if (
@@ -978,8 +994,19 @@ def check_pdf_indentation(pdf_document: PdfDocument) -> list[AuditFinding]:
         if not paragraphs:
             continue
 
-        heading_exempt = _find_heading_exempt_paragraph_indices(page, paragraphs)
-        split_heading_exempt = _find_split_heading_following_paragraph_indices(page, paragraphs)
+        # Horizontal rules are preloaded only on pages with a caption hint.
+        # A parallel decimal row warrants measuring the source grid too.
+        tables = (
+            measure_ruled_table_boxes(pdf_document.pdf_source, page)
+            if len(page.horizontal_rules) >= 3 else ()
+        )
+        heading_tables = tables
+        if not page.horizontal_rules and _has_parallel_section_candidate(page):
+            heading_tables = measure_ruled_table_boxes(pdf_document.pdf_source, page)
+        heading_exempt = _find_heading_exempt_paragraph_indices(page, paragraphs, heading_tables)
+        split_heading_exempt = _find_split_heading_following_paragraph_indices(
+            page, paragraphs, heading_tables,
+        )
         style_baseline_exempt = heading_exempt | frozenset(
             idx
             for idx, paragraph in enumerate(paragraphs)
@@ -1022,13 +1049,6 @@ def check_pdf_indentation(pdf_document: PdfDocument) -> list[AuditFinding]:
 
         seen_indented_paragraph = False
         page_issue_findings: dict[str, AuditFinding] = {}
-        # Leave the existing heading, grouping and style evidence intact so
-        # unrelated prose keeps the same diagnosis. Only skip findings with
-        # a paragraph fully owned by one verified closed table.
-        tables = (
-            measure_ruled_table_boxes(pdf_document.pdf_source, page)
-            if len(page.horizontal_rules) >= 3 else ()
-        )
         caption_lines = {
             (line.bbox.y0, line.bbox.x0)
             for caption in captions if caption.page_number == page.page_number
