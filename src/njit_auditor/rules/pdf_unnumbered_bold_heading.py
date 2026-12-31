@@ -50,6 +50,7 @@ from njit_auditor.rules.pdf_indentation import (
     MAX_CONTINUATION_PREFIX_GAP_PT,
     MAX_PARAGRAPH_GAP_PT,
     _find_excluded_page_numbers,
+    _is_connected_row_prefix,
     _is_short_extraction_remnant,
     _paragraph_starts_with_run_in_heading,
     group_lines_into_paragraphs,
@@ -148,6 +149,13 @@ def _run_in_with_wrapped_prose(
     tail = tails[0]
     if not tail.spans or not _is_short_extraction_remnant(tail):
         return False
+    return _regular_prose_wrap(lead, tail, following)
+
+
+def _regular_prose_wrap(
+    lead: PdfTextLine, tail: PdfTextLine, following: PdfTextLine,
+) -> bool:
+    """Confirm the prose beside a run-in heading wraps back to the body margin."""
     start, continuation = tail.spans[0], following.spans[0]
     return bool(
         start.font and start.size and not start.bold and not continuation.bold
@@ -157,6 +165,52 @@ def _run_in_with_wrapped_prose(
         and re.match(r"[A-Z][a-z]+", tail.text.strip()) and tail.text.strip()[-1].isalpha()
         and _paragraph_starts_with_run_in_heading([lead, tail])
     )
+
+
+def _omitted_heading_lead(
+    paragraph: list[PdfTextLine], page_lines: list[PdfTextLine],
+) -> PdfTextLine | None:
+    """Recover a short bold title beside an independently grouped prose paragraph.
+
+    The paragraph filter can discard the title while retaining its same-row
+    prose and the next line. Require a single period-delimited title, with no
+    separate number, bullet or other cell on the row.
+    """
+    tail, following = paragraph[:2]
+    if (
+        not tail.spans or not following.spans
+        or not following.text.lstrip()[:1].islower()
+        or not 0 < following.bbox.y0 - tail.bbox.y1 <= MAX_PARAGRAPH_GAP_PT
+        or tail.bbox.x0 <= following.bbox.x0
+        or any(s.bold or s.italic for s in tail.spans if s.text.strip())
+    ):
+        return None
+    peers = [
+        line for line in page_lines
+        if line is not tail and line.text.strip()
+        and abs(line.bbox.y0 - tail.bbox.y0) <= _SAME_ROW_Y_TOLERANCE_PT
+    ]
+    if len(peers) != 1:
+        return None
+    lead = peers[0]
+    title = " ".join((lead.text_with_separators or lead.text).split())
+    if (
+        not re.fullmatch(r"[A-Z][a-z]+(?: [A-Za-z]+)*\.", title)
+        or not _is_short_extraction_remnant(lead)
+        or not _is_connected_row_prefix(lead, tail)
+        or not all(s.bold for s in lead.spans if s.text.strip())
+        or abs(following.bbox.x0 - lead.bbox.x0) > _SAME_ROW_Y_TOLERANCE_PT
+        or not _regular_prose_wrap(lead, tail, following)
+    ):
+        return None
+    # A paragraph break or a page opening distinguishes a fresh heading
+    # from emphasis inside an otherwise continuous block of prose.
+    if any(
+        line.text.strip() and 0 <= lead.bbox.y0 - line.bbox.y1 <= MAX_PARAGRAPH_GAP_PT
+        for line in page_lines
+    ):
+        return None
+    return lead.model_copy(update={"text": title})
 
 
 def check_pdf_unnumbered_bold_heading(pdf_document: PdfDocument) -> list[AuditFinding]:
@@ -190,13 +244,16 @@ def check_pdf_unnumbered_bold_heading(pdf_document: PdfDocument) -> list[AuditFi
         for paragraph in paragraphs:
             if len(paragraph) < 2:
                 continue
-            if not (
+            if (
                 _paragraph_starts_with_run_in_heading(paragraph)
                 or _run_in_with_wrapped_prose(paragraph, page_lines)
             ):
-                continue
-
-            candidate_line = paragraph[0]
+                candidate_line = paragraph[0]
+            else:
+                recovered = _omitted_heading_lead(paragraph, page_lines)
+                if recovered is None:
+                    continue
+                candidate_line = recovered
             if line_in_table(candidate_line, regions):
                 continue
             if not _starts_with_bold_text(candidate_line):
