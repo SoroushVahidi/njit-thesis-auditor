@@ -3,12 +3,16 @@
 from __future__ import annotations
 
 import re
+from typing import TYPE_CHECKING
 
 from njit_auditor.models import AuditFinding, Severity
 from njit_auditor.pdf_layout import open_pdf_source
 from njit_auditor.pdf_models import BBox, PdfDocument, PdfPage, PdfTextLine, format_bbox_detail
 from njit_auditor.rules.pdf_headings import normalize_heading_text
 from njit_auditor.rules.pdf_page_numbers import PAGE_NUM_RE
+
+if TYPE_CHECKING:
+    from njit_auditor.rules.pdf_toc_alignment import TocPageContext
 
 TOC_LIKE_HEADINGS = {
     "TABLE OF CONTENTS",
@@ -479,6 +483,76 @@ def detect_caption_lines(
     return candidates
 
 
+_FIGURE_LABEL = re.compile(r"^(Figure\s+(\d+(?:\.\d+)*):)\s*(.*)$")
+
+
+def _regular_label_box(line: PdfTextLine, label: str) -> BBox | None:
+    """Require known regular spans covering the label and number exactly."""
+    remaining = "".join(label.split())
+    for span in line.spans:
+        if not span.font or span.bold or span.extracted_bold:
+            return None
+        text = "".join(span.text.split())
+        if not remaining.startswith(text):
+            return None
+        remaining = remaining[len(text):]
+        if not remaining:
+            return line.bbox.model_copy(update={"x1": span.bbox.x1})
+    return None
+
+
+def _figure_label_weight(
+    document: PdfDocument, contexts: list[TocPageContext],
+) -> list[AuditFinding]:
+    """Confirm colon-delimited figure labels against the List of Figures."""
+    from njit_auditor.rules.pdf_toc_alignment import extract_toc_logical_entry_lines
+
+    listed = {
+        match[1]: "".join(match[2].split())
+        for context in contexts if context.page_type == "list_of_figures"
+        for entry in extract_toc_logical_entry_lines(context)
+        if (match := re.match(r"^(?:Figure\s+)?(\d+(?:\.\d+)*)\s+(.+)", entry.cleaned_text))
+    }
+    if not listed:
+        return []
+    front = {context.page.page_number for context in contexts}
+    findings = []
+    for page in document.pages:
+        if page.page_number in front or _page_context(page) != "body":
+            continue
+        lines = _collect_page_lines(page)
+        for line in lines:
+            match = _FIGURE_LABEL.match((line.text_with_separators or line.text).strip())
+            if not match or match[2] not in listed:
+                continue
+            box = _regular_label_box(line, match[1])
+            if box is None:
+                continue
+            body = match[3]
+            if not body:
+                # Some labels and descriptions occupy separate runs on one row.
+                adjacent = [
+                    row for row in lines if row.bbox.x0 >= box.x1
+                    and row.bbox.y0 < box.y1 and row.bbox.y1 > box.y0
+                ]
+                if len(adjacent) != 1:
+                    continue
+                body = adjacent[0].text_with_separators or adjacent[0].text
+            if not body.strip() or not listed[match[2]].startswith("".join(body.split())):
+                continue
+            findings.append(AuditFinding(
+                rule_id="P017", page=page.page_number, severity=Severity.WARNING,
+                message="The figure label and number appear to be in regular type.",
+                details={
+                    "issue_type": "figure_label_not_bold",
+                    "caption_type": "figure",
+                    "bbox": format_bbox_detail(box),
+                    "suggested_fix": "Apply bold to the word Figure and its number.",
+                },
+            ))
+    return findings
+
+
 def check_pdf_captions(pdf_document: PdfDocument) -> list[AuditFinding]:
     """Emit conservative P017 caption punctuation, capitalization and spacing warnings."""
 
@@ -666,10 +740,12 @@ def check_pdf_captions(pdf_document: PdfDocument) -> list[AuditFinding]:
         extract_toc_logical_entry_lines,
     )
 
+    contexts = detect_toc_like_pages(pdf_document)
+    findings.extend(_figure_label_weight(pdf_document, contexts))
     tables = recognize_table_continuations(pdf_document)
     list_rows = [
         (context.page.page_number, entry)
-        for context in (detect_toc_like_pages(pdf_document) if tables else [])
+        for context in (contexts if tables else [])
         if context.page_type == "list_of_tables"
         for entry in extract_toc_logical_entry_lines(context)
     ]
