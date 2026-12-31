@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pymupdf
 import pytest
 
 from njit_auditor.models import AuditFinding
 from njit_auditor.pdf_layout import load_pdf_layout
 from njit_auditor.report_outputs import audit_findings_to_json_dict
+from njit_auditor.report_text import write_text_report
 from njit_auditor.report_view import build_report_view
 from njit_auditor.rules.pdf_references_citations_structural import (
     check_pdf_references_citations_structural,
@@ -87,3 +90,28 @@ def test_spacing_evidence_counts_stay_unchanged(
 ) -> None:
     findings, _ = _spacing(large, tight)
     assert [f.details["issue_type"] for f in findings] == expected
+
+
+@pytest.mark.parametrize(
+    ("large", "tight", "issue"),
+    [((0, 1), (), _WITHIN), ((), (0, 1, 2), _BETWEEN)],
+)
+def test_reference_spacing_advice_survives_report_exports(
+    tmp_path: Path, large: tuple[int, ...], tight: tuple[int, ...], issue: str,
+) -> None:
+    findings, _ = _spacing(large, tight)
+    (finding,) = findings
+    assert finding.details["issue_type"] == issue
+    advice = finding.details["suggested_fix"]
+    assert "single spacing within" in advice and "double spacing between" in advice
+    assert "advisor" in advice and "style" in advice
+    metadata = {"audit_type": "pdf", "input_file_name": "references.pdf"}
+    report = audit_findings_to_json_dict(findings, metadata)
+    (item,) = report["findings"]
+    assert item["details"]["suggested_fix"] == advice
+    (card,) = build_report_view(report).findings
+    assert card.has_highlight and card.suggested_fix.rstrip(".") == advice.rstrip(".")
+    assert not card.suggested_fix.endswith(("...", "…"))
+    path = tmp_path / "comments.txt"
+    write_text_report(findings, metadata, path)
+    assert advice.rstrip(".") in " ".join(path.read_text(encoding="utf-8").split())

@@ -1040,9 +1040,8 @@ def _check_spacing_pattern(
             "triage_tier": "medium",
             "source_q_rule_basis": "References spacing reviewer guidance 2026-11-09; "
             "Formatting Guidelines para 139 (citation-style flexibility)",
-            "suggested_fix": "Use single spacing within each reference and double spacing "
-            "between consecutive references. Keep the citation style agreed "
-            "with your advisor.",
+            "suggested_fix": "Use single spacing within entries and double spacing "
+            "between them. Keep the citation style agreed with your advisor.",
         }
         if len(large) >= 2:
             findings.append(
