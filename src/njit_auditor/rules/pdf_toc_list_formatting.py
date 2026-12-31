@@ -541,10 +541,10 @@ def _figure_title_case_words(
     return _level3_title_case_words(sentence, proper_nouns, prose_case_counts)
 
 
-def _numbered_table_titles(
+def _numbered_list_captions(
     document: PdfDocument, excluded_pages: set[int],
-) -> dict[str, tuple[str, str]]:
-    """Index unambiguous body captions with a single printed Arabic folio."""
+) -> dict[tuple[str, str], tuple[str, str]]:
+    """Index unique body captions by kind and number, with one printed Arabic folio."""
     from njit_auditor.rules.pdf_captions import CAPTION_NUMBER_PREFIX_RE, detect_caption_lines
     from njit_auditor.rules.pdf_page_numbers import (
         detect_page_number_candidates,
@@ -555,29 +555,31 @@ def _numbered_table_titles(
     for candidate in detect_page_number_candidates(document):
         if candidate.number_style == "arabic" and is_plausible_page_number_candidate(candidate):
             folios[candidate.page_number].append(candidate.text.strip())
-    tables: dict[str, list[tuple[str, int]]] = defaultdict(list)
+    captions: dict[tuple[str, str], list[tuple[str, int]]] = defaultdict(list)
     for caption in detect_caption_lines(document, recover_styled_labels=True):
         if (
-            caption.context == "body" and caption.caption_type == "table"
-            and caption.page_number not in excluded_pages
+            caption.context == "body" and caption.page_number not in excluded_pages
             and (match := CAPTION_NUMBER_PREFIX_RE.match(caption.raw_text))
         ):
-            tables[match["number"]].append((caption.caption_body, caption.page_number))
+            key = (caption.caption_type, match["number"])
+            captions[key].append((caption.caption_body, caption.page_number))
     return {
-        number: (title, folios[page][0])
-        for number, matches in tables.items() if len(matches) == 1
+        key: (title, folios[page][0])
+        for key, matches in captions.items() if len(matches) == 1
         for title, page in matches if len(folios[page]) == 1
     }
 
 
-def _confirmed_wrapped_title(
-    context: TocPageContext, entry: TocEntryLine, tables: dict[str, tuple[str, str]],
-) -> str | None:
-    """Recover right-hand words only when the complete list row matches the body."""
+def _confirmed_wrapped_entry(
+    context: TocPageContext, entry: TocEntryLine,
+    captions: dict[tuple[str, str], tuple[str, str]],
+) -> tuple[str, str] | None:
+    """Return the title and numbered preview only for a complete match to the body."""
     number = _LIST_ENTRY_NUMBER_RE.match(entry.cleaned_text)
-    if not number or number[0] not in tables:
+    kind = "figure" if context.page_type == "list_of_figures" else "table"
+    if not number or (kind, number[0]) not in captions:
         return None
-    title, folio = tables[number[0]]
+    title, folio = captions[kind, number[0]]
     bounds = entry.line.bbox
     lines = [
         line for block in context.page.text_blocks for line in block.lines
@@ -596,7 +598,7 @@ def _confirmed_wrapped_title(
     full = normalize_title_text(" ".join(_line_text_for_toc(row) for row in rows))
     prefix = f"{number[0]} {title}"
     if full.startswith(prefix) and re.fullmatch(r"[. ]*" + re.escape(folio), full[len(prefix):]):
-        return title
+        return title, prefix
     return None
 
 
@@ -605,7 +607,7 @@ def _check_list_case_page(
     entries: list[TocEntryLine],
     proper_nouns: frozenset[str],
     prose_case_counts: dict[str, tuple[int, int]],
-    tables: dict[str, tuple[str, str]],
+    captions: dict[tuple[str, str], tuple[str, str]],
 ) -> list[AuditFinding]:
     """Check table titles and figure descriptions with their respective case policy."""
     issue_type, list_label, q_rule_id = _LIST_TITLE_CASE_SPECS[context.page_type]
@@ -619,11 +621,19 @@ def _check_list_case_page(
         if len(tokenize_title_words(entry_text)) < MIN_ENTRY_WORDS:
             continue
         is_figure = context.page_type == "list_of_figures"
+        preview = entry.cleaned_text
+        confirmed = (
+            _confirmed_wrapped_entry(context, entry, captions)
+            if entry.is_wrapped and not continuations else None
+        )
+        if confirmed:
+            # Keep figure case evidence independent of the location preview.
+            preview = confirmed[1]
         issues: list[dict[str, str]] = []
         if not is_figure:
             title = _LIST_ENTRY_NUMBER_RE.sub("", entry_text, count=1).lstrip(" .):-")
-            if entry.is_wrapped and not continuations:
-                title = _confirmed_wrapped_title(context, entry, tables) or title
+            if confirmed:
+                title = confirmed[0]
             issues = check_njit_title_case_phrase(title, protected_words=proper_nouns)
             if _lot_title_case_is_unreliable(head_text):
                 # Nomenclature can look like uncapitalized prose. A positively
@@ -659,7 +669,7 @@ def _check_list_case_page(
                 "page_type": context.page_type,
                 "issue_type": issue_type,
                 "entry_index": str(entry_index),
-                "line_preview": entry.cleaned_text[:LINE_PREVIEW_MAX],
+                "line_preview": preview[:LINE_PREVIEW_MAX],
                 "bbox": format_bbox_detail(entry.line.bbox),
                 "expected_or_reason": first["reason"],
                 "confidence": first["confidence"],
@@ -719,7 +729,7 @@ def check_pdf_toc_list_formatting(pdf_document: PdfDocument) -> list[AuditFindin
     prose_case_counts: dict[str, tuple[int, int]] | None = None
     contexts = detect_toc_like_pages(pdf_document)
     excluded_pages = {context.page.page_number for context in contexts}
-    tables: dict[str, tuple[str, str]] | None = None
+    captions: dict[tuple[str, str], tuple[str, str]] | None = None
     for context in contexts:
         entries = extract_toc_logical_entry_lines(context)
         if context.page_type == "table_of_contents":
@@ -730,15 +740,12 @@ def check_pdf_toc_list_formatting(pdf_document: PdfDocument) -> list[AuditFindin
                 context, entries, proper_nouns, prose_case_counts or {}
             ))
         elif context.page_type in _LIST_TITLE_CASE_SPECS:
-            if (
-                context.page_type == "list_of_tables" and tables is None
-                and any(entry.is_wrapped for entry in entries)
-            ):
-                tables = _numbered_table_titles(pdf_document, excluded_pages)
+            if captions is None and any(entry.is_wrapped for entry in entries):
+                captions = _numbered_list_captions(pdf_document, excluded_pages)
             if proper_nouns is None:
                 proper_nouns = _document_proper_nouns(pdf_document)
                 prose_case_counts = _prose_case_counts(pdf_document, excluded_pages)
             findings.extend(_check_list_case_page(
-                context, entries, proper_nouns, prose_case_counts or {}, tables or {}
+                context, entries, proper_nouns, prose_case_counts or {}, captions or {}
             ))
     return findings
