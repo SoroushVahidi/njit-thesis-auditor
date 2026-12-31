@@ -70,6 +70,9 @@ _ISSUE_TEMPLATES: dict[tuple[str, str], str] = {
     ("P017", "figure_description_spans_pages"): (
         "The figure description continues across a page break."
     ),
+    ("P017", "continued_table_title_review"): (
+        "The table title is missing and the marker does not use the (Continued) format."
+    ),
     ("P017", "continued_table_missing_numbered_label"): (
         "The table continues on this page, but its numbered continuation label is missing."
     ),
@@ -951,6 +954,9 @@ _REMEDIATION_OVERRIDES: dict[str, str] = {
 _ISSUE_REMEDIATION_OVERRIDES: dict[tuple[str, str], str] = {
     ("P017", "figure_description_spans_pages"): (
         "Check the page break and keep the figure with its full description where possible."
+    ),
+    ("P017", "continued_table_title_review"): (
+        "On each continuation page, use the table number, (Continued) and the original table title."
     ),
     ("P017", "continued_table_missing_numbered_label"): (
         "Above the repeated header, add the original table number followed by (Continued)."

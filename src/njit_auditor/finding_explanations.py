@@ -668,6 +668,10 @@ _EXPLANATION_TEMPLATES: dict[tuple[str, str], str] = {
     ("P017", "figure_description_spans_pages"): (
         "The figure description continues across a page break."
     ),
+    ("P017", "continued_table_title_review"): (
+        "The table number and column headings repeat here, but the title is missing. "
+        "Use (Continued) after the number and repeat the original table title."
+    ),
     ("P017", "continued_table_missing_numbered_label"): (
         "A numbered continuation label tells readers which earlier table the repeated header "
         "and notes belong to. Use the original table number followed by (Continued)."

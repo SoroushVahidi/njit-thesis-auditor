@@ -216,6 +216,7 @@ _ISSUE_TYPE_LABELS: dict[str, str] = {
     "unexpected_terminal_period": "Unexpected terminal period in caption",
     "missing_terminal_punctuation": "Missing terminal punctuation in caption",
     "figure_description_spans_pages": "Figure description continues on another page",
+    "continued_table_title_review": "Title on a continued table",
     "continued_table_missing_numbered_label": "Missing continuation label on table",
     "continued_table_repeated_list_entry": "Continued table listed twice",
     "table_notes_continue_separately": "Table notes continue on another page",
@@ -747,6 +748,10 @@ _RULE_ISSUE_EXPLANATIONS: dict[tuple[str, str], str] = {
     ),
     ("P017", "figure_description_spans_pages"): (
         "The figure description continues across a page break."
+    ),
+    ("P017", "continued_table_title_review"): (
+        "The table number and column headings repeat here, but the title is missing. "
+        "Use (Continued) after the number and repeat the original table title."
     ),
     ("P017", "continued_table_missing_numbered_label"): (
         "A numbered continuation label tells readers which earlier table the repeated header "
