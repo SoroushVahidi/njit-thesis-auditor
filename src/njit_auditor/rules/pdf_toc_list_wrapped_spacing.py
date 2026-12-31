@@ -6,6 +6,7 @@ Partial heuristic PDF coverage for Q053-Q055, Q066-Q067, and Q076-Q078.
 from __future__ import annotations
 
 import re
+from dataclasses import dataclass
 from statistics import median
 
 from njit_auditor.models import AuditFinding, Severity
@@ -21,6 +22,8 @@ from njit_auditor.rules.pdf_toc_alignment import (
     _likely_entry_line,
     classify_toc_heading_line,
     detect_toc_like_pages,
+    extract_toc_logical_entry_lines,
+    group_toc_page_runs,
 )
 
 WRAPPED_GAP_RATIO_THRESHOLD = 1.7
@@ -476,22 +479,99 @@ def _is_wrap_continuation_pair(
     return True
 
 
+@dataclass(frozen=True)
+class _ChapterWrap:
+    page: int
+    number: str
+    start: float
+    second: float
+    line_count: int
+    columns: tuple[float, float, float]
+    style: tuple[str, float, bool, bool]
+
+
+def _chapter_wraps(context: TocPageContext) -> list[_ChapterWrap]:
+    """Recover wrapped chapters even when title runs are detached."""
+    result = []
+    for entry in extract_toc_logical_entry_lines(context):
+        if (
+            not entry.is_wrapped or not entry.page_number_token
+            or not entry.page_number_token.isdigit() or entry.page_number_right_x is None
+            or not CHAPTER_TITLE_RE.match(entry.cleaned_text) or not entry.cleaned_text.isupper()
+        ):
+            continue
+        spans = [
+            span for span in entry.line.spans if any(c.isalpha() for c in span.text)
+        ]
+        styles = {(s.font, s.size, s.bold, s.italic) for s in spans}
+        baselines = sorted({s.baseline_y for s in spans if s.baseline_y is not None})
+        if len(styles) != 1 or len(baselines) < 2 or any(s.baseline_y is None for s in spans):
+            continue
+        font, size, bold, italic = styles.pop()
+        if not font or not size:
+            continue
+        first, second = baselines[:2]
+        left = min(s.bbox.x0 for s in spans if s.baseline_y == first)
+        hanging = min(s.bbox.x0 for s in spans if s.baseline_y == second)
+        result.append(_ChapterWrap(
+            context.page.page_number, entry.cleaned_text.split()[0], first, second,
+            len(baselines), (left, hanging, entry.page_number_right_x), (font, size, bold, italic),
+        ))
+    return result
+
+
+def _chapter_peer_pitches(
+    contexts: list[TocPageContext],
+) -> dict[tuple[int, float, float], float]:
+    """Match chapters only within one uninterrupted contents section."""
+    pitches = {}
+    for run in group_toc_page_runs(contexts):
+        if run.page_type != "table_of_contents" or len(run.contexts) < 2:
+            continue
+        wraps = [wrap for context in run.contexts for wrap in _chapter_wraps(context)]
+        for target in wraps:
+            peers = [
+                peer.second - peer.start for peer in wraps
+                if peer.page != target.page and peer.number != target.number
+                and peer.line_count == 2 and peer.style == target.style
+                and all(
+                    abs(x - y) <= DETACHED_FRAGMENT_ROW_TOLERANCE_PT
+                    for x, y in zip(peer.columns, target.columns)
+                )
+                # Retain the same single-spacing limit as the page-local check.
+                and 0 < peer.second - peer.start <= 1.4 * peer.style[1]
+            ]
+            if peers:
+                pitches[target.page, target.start, target.second] = median(peers)
+    return pitches
+
+
 def check_pdf_toc_list_wrapped_spacing(pdf_document: PdfDocument) -> list[AuditFinding]:
     """Emit P032 warnings for likely wrapped TOC/List entries with excessive internal gaps."""
 
     findings: list[AuditFinding] = []
 
-    for context in detect_toc_like_pages(pdf_document):
+    contexts = detect_toc_like_pages(pdf_document)
+    peer_pitches = _chapter_peer_pitches(contexts)
+    for context in contexts:
         lines = _collect_entry_region_lines(context)
         if len(lines) < 2:
             continue
-        local_pitch = (
+        page_pitch = (
             _local_single_wrap_pitch(context, lines)
             if context.page_type == "table_of_contents"
             else None
         )
 
         for first, second in zip(lines, lines[1:]):
+            local_pitch = page_pitch
+            if (
+                local_pitch is None
+                and first.baseline_y is not None and second.baseline_y is not None
+            ):
+                local_pitch = peer_pitches.get(
+                    (context.page.page_number, first.baseline_y, second.baseline_y)
+                )
             ordinary_wrap = _is_wrap_continuation_pair(first, second, context.page_type)
             chapter_wrap = bool(
                 local_pitch is not None
